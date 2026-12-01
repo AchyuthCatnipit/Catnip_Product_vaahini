@@ -3,3 +3,6 @@ backups/
 __pycache__/
 *.pyc
 .env
+logs/
+config/odoo.conf
+config/odoo.conf
