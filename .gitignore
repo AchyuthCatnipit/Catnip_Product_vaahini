@@ -6,3 +6,6 @@ __pycache__/
 logs/
 config/odoo.conf
 config/odoo.conf
+vaahini-po/output/
+vaahini-po/input/quotes/
+vaahini-po/input/purchase_requests.xlsx

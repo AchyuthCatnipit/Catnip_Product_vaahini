@@ -1,1 +1,8 @@
 python-dotenv
+openpyxl
+robotframework
+boto3
+langchain
+langchain-aws
+langgraph
+crewai

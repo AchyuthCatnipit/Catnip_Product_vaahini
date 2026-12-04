@@ -15,6 +15,7 @@ services:
     container_name: vaahini-odoo
     depends_on:
       - db
+      - mailpit
     ports:
       - "8069:8069"
     environment:
@@ -25,6 +26,14 @@ services:
       - odoo-web-data:/var/lib/odoo
       - ./addons:/mnt/extra-addons
       - ./config:/etc/odoo
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit
+    container_name: vaahini-mailpit
+    ports:
+      - "8025:8025" # web page to view emails
+      - "1025:1025" # SMTP: where emails are sent
     restart: unless-stopped
 
 volumes:
