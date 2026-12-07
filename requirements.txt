@@ -5,4 +5,4 @@ boto3
 langchain
 langchain-aws
 langgraph
-crewai
+crewailanggraph-checkpoint-sqlite
