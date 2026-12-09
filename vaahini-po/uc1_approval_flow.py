@@ -1,10 +1,11 @@
-"""Use Case 1 - Step 7 (part B): LangGraph workflow that pauses for Procurement Manager approval.
+"""Use Case 1 - Steps 7 & 8: LangGraph workflow - compare, wait for approval, confirm POs.
 
 Commands:
   python vaahini-po\\uc1_approval_flow.py start
   python vaahini-po\\uc1_approval_flow.py status
   python vaahini-po\\uc1_approval_flow.py approve --by "Name" --comment "text"
   python vaahini-po\\uc1_approval_flow.py reject  --by "Name" --comment "reason"
+  python vaahini-po\\uc1_approval_flow.py confirm   (apply step 8 to an already-approved workflow)
 """
 import argparse
 import json
@@ -23,6 +24,7 @@ from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command, interrupt  # noqa: E402
 
 import compare_quotes as cq  # noqa: E402
+import confirm_pos as cp  # noqa: E402
 
 OUT = HERE / "output"
 QUOTES = OUT / "quotes_extracted.json"
@@ -41,6 +43,7 @@ class FlowState(TypedDict, total=False):
     decided_by: str
     comment: str
     decided_at: str
+    confirmation: list
     status: str
 
 
@@ -49,6 +52,10 @@ def _post_note(rfq_names, body):
     for r in odoo.search_read("purchase.order", [["name", "in", list(rfq_names)]], ["id"]):
         odoo.call("purchase.order", "message_post", [r["id"]], body=body,
                   message_type="comment", subtype_xmlid="mail.mt_note")
+
+
+def _all_rfqs(state):
+    return {q["rfq"] for p in state["comparison"] for q in p["quotes"]}
 
 
 # ---------------------------------------------------------------- nodes
@@ -71,10 +78,8 @@ def post_to_odoo(state):
     body = (f"<p><b>Supplier comparison ready - awaiting Procurement Manager approval</b></p>"
             f"<p>{rows}</p><p>Grand total incl. GST: <b>Rs {checked['grand_total']:,.2f}</b></p>"
             f"<p>Automated checks: {warnings}</p>")
-    all_rfqs = {q["rfq"] for p in state["comparison"] for q in p["quotes"]}
-    _post_note(all_rfqs, body)
+    _post_note(_all_rfqs(state), body)
 
-    # To-Do activity for the Procurement Manager (admin user) on the first selected RFQ
     odoo = cq._client()
     try:
         admin = odoo.search_read("res.users", [["login", "=", "admin"]], ["id"], limit=1)
@@ -85,7 +90,7 @@ def post_to_odoo(state):
                   summary="Approve supplier selection (UC1)",
                   note=f"Supplier comparison report: {state['report_path']}",
                   user_id=admin[0]["id"])
-    except Exception as e:  # activity is a convenience; never block the workflow
+    except Exception as e:
         print(f"  (could not create Odoo activity: {e})")
     return {"status": "awaiting_approval"}
 
@@ -102,16 +107,26 @@ def wait_for_approval(state):
 def record_decision(state):
     decision = state["decision"]
     selected = {s["rfq"] for s in state["checked"]["selection"]}
-    all_rfqs = {q["rfq"] for p in state["comparison"] for q in p["quotes"]}
     body = (f"<p><b>Supplier selection {decision.upper()}</b> by {state['decided_by']} "
             f"on {state['decided_at']}</p><p>Comment: {state['comment'] or '-'}</p>"
             f"<p>Selected RFQs: {', '.join(sorted(selected))}</p>")
-    _post_note(all_rfqs, body)
+    _post_note(_all_rfqs(state), body)
     (OUT / "approval_decision.json").write_text(json.dumps({
         "decision": decision, "by": state["decided_by"], "at": state["decided_at"],
         "comment": state["comment"], "selection": state["checked"]["selection"],
         "grand_total": state["checked"]["grand_total"]}, indent=2), encoding="utf-8")
     return {"status": decision}
+
+
+def confirm_pos(state):
+    """Step 8: confirm winning RFQs as POs, cancel the rest."""
+    results = cp.apply_supplier_decision(state["checked"]["selection"], _all_rfqs(state))
+    (OUT / "po_confirmation.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    return {"confirmation": results, "status": "pos_confirmed"}
+
+
+def after_decision(state):
+    return "confirm_pos" if state.get("decision") == "approved" else END
 
 
 # ---------------------------------------------------------------- graph
@@ -121,11 +136,14 @@ def build_app(checkpointer):
     g.add_node("post_to_odoo", post_to_odoo)
     g.add_node("wait_for_approval", wait_for_approval)
     g.add_node("record_decision", record_decision)
+    g.add_node("confirm_pos", confirm_pos)
     g.add_edge(START, "compare")
     g.add_edge("compare", "post_to_odoo")
     g.add_edge("post_to_odoo", "wait_for_approval")
     g.add_edge("wait_for_approval", "record_decision")
-    g.add_edge("record_decision", END)  # Step 8 (confirm POs) will plug in here
+    g.add_conditional_edges("record_decision", after_decision,
+                            {"confirm_pos": "confirm_pos", END: END})
+    g.add_edge("confirm_pos", END)
     return g.compile(checkpointer=checkpointer)
 
 
@@ -138,9 +156,24 @@ def _show_selection(values):
     print(f"  Report: {values.get('report_path')}")
 
 
+def _show_confirmation(results):
+    if not results:
+        return
+    print("\nStep 8 - Purchase Orders:")
+    total = 0
+    for r in results:
+        line = f"  {r['rfq']} | {r['vendor']} | {r['action']}"
+        if r.get("action") == "CONFIRMED":
+            total += r["amount_total"]
+            line += (f" | Rs {r['amount_total']:,.2f} | receipt {', '.join(r['receipts']) or '-'}"
+                     f" | PO email {r['email']}")
+        print(line)
+    print(f"  Total confirmed incl. GST: Rs {total:,.2f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="UC1 approval workflow")
-    parser.add_argument("command", choices=["start", "status", "approve", "reject"])
+    parser.add_argument("command", choices=["start", "status", "approve", "reject", "confirm"])
     parser.add_argument("--by", default="Procurement Manager")
     parser.add_argument("--comment", default="")
     args = parser.parse_args()
@@ -177,6 +210,16 @@ def main():
             print(f"Decision : {state.values['decision']} by {state.values['decided_by']} "
                   f"at {state.values['decided_at']}")
         _show_selection(state.values)
+        _show_confirmation(state.values.get("confirmation"))
+        return
+
+    if args.command == "confirm":
+        if state.values.get("status") != "approved":
+            print(f"Can only confirm an approved workflow (status: {state.values.get('status')}).")
+            return
+        result = confirm_pos(state.values)
+        app.update_state(cfg, result, as_node="confirm_pos")
+        _show_confirmation(result["confirmation"])
         return
 
     if "wait_for_approval" not in state.next:
@@ -185,8 +228,8 @@ def main():
     decision = "approved" if args.command == "approve" else "rejected"
     app.invoke(Command(resume={"decision": decision, "by": args.by, "comment": args.comment}), cfg)
     final = app.get_state(cfg).values
-    print(f"Workflow {thread}: {final['status'].upper()} by {final['decided_by']} at {final['decided_at']}")
-    print(f"Decision saved to {OUT / 'approval_decision.json'} and posted on the RFQs in Odoo.")
+    print(f"Workflow {thread}: {final['decision'].upper()} by {final['decided_by']} at {final['decided_at']}")
+    _show_confirmation(final.get("confirmation"))
 
 
 if __name__ == "__main__":
