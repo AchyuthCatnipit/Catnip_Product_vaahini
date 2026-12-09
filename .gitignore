@@ -9,3 +9,5 @@ config/odoo.conf
 vaahini-po/output/
 vaahini-po/input/quotes/
 vaahini-po/input/purchase_requests.xlsx
+vaahini-grn/input/
+vaahini-grn/output/

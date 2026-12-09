@@ -6,3 +6,6 @@ langchain
 langchain-aws
 langgraph
 crewailanggraph-checkpoint-sqlite
+reportlab
+pillow
+pymupdf
