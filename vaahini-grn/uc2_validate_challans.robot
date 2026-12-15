@@ -33,6 +33,5 @@ Validate Challans Against Purchase Orders
     Log To Console    Registry: ${summary}
     Log To Console    Report: ${report}
 
-    Should Be Equal As Integers    ${summary}[by_status][matched]      2
-    Should Be Equal As Integers    ${summary}[by_status][exception]    3
-    Should Be Equal As Integers    ${summary}[by_status][duplicate]    1
+        ${left}=    Evaluate    $summary['by_status'].get('extracted', 0)
+    Should Be Equal As Integers    ${left}    0

@@ -9,3 +9,8 @@ crewailanggraph-checkpoint-sqlite
 reportlab
 pillow
 pymupdf
+fastapi
+uvicorn[standard]
+sqlalchemy
+pyjwt
+bcrypt

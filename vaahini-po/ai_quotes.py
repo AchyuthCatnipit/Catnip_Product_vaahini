@@ -162,19 +162,20 @@ def save_extracted_quotes(quotes, path):
 
 
 def check_sample_answers(quotes):
-    """Compare the AI results with what the 5 sample emails say. Returns a list of mismatches."""
-    expected = {("P00020", "P002"): 29.5, ("P00020", "P005"): 57, ("P00021", "P002"): 31,
-                ("P00021", "P001"): 250, ("P00022", "P001"): 238, ("P00023", "P008"): 2085.5,
-                ("P00024", "P008"): 2120, ("P00024", "P005"): 54}
+    """Compare AI results with what the sample emails say (by vendor). Empty list = all correct."""
+    expected = {("Mysore Packaging Co", "P002"): 29.5, ("Mysore Packaging Co", "P005"): 57,
+                ("Karnataka Industrial Supplies", "P002"): 31, ("Karnataka Industrial Supplies", "P001"): 250,
+                ("Sri Lakshmi Traders", "P001"): 238, ("Pune Electricals Pvt Ltd", "P008"): 2085.5,
+                ("Chennai Steel & Fasteners", "P008"): 2120, ("Chennai Steel & Fasteners", "P005"): 54}
     problems = []
     for q in quotes:
         for l in q["lines"]:
             code = l["product"].split("]")[0].strip("[")
-            want = expected.get((q["rfq"], code))
+            want = expected.get((q["vendor"], code))
             if want is not None and l["effective_unit_price"] != want:
-                problems.append(f"{q['rfq']} {code}: got {l['effective_unit_price']}, expected {want}")
-            if (q["rfq"], code) == ("P00024", "P005") and l["available"]:
-                problems.append("P00024 gloves should be OUT OF STOCK")
+                problems.append(f"{q['rfq']} {q['vendor']} {code}: got {l['effective_unit_price']}, expected {want}")
+            if (q["vendor"], code) == ("Chennai Steel & Fasteners", "P005") and l["available"]:
+                problems.append(f"{q['rfq']} Chennai gloves should be OUT OF STOCK")
         if q["missing_lines"]:
             problems.append(f"{q['rfq']} missing lines: {q['missing_lines']}")
     return problems

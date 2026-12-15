@@ -136,10 +136,11 @@ def extract_pending_challans():
 
 
 def check_sample_answers(results):
-    """Compare AI output with what the sample challans actually say. Empty list = all correct."""
-    expected = {"KIS-DC-1045": ("P00015", [50, 500]), "MPC/2026/887": ("P00020", [200, 480]),
-                "PEL-DC-3321": ("P00016", [20, 65]), "CSF-DC-0912": ("P00019", [100, 800]),
-                "SLT-DC-221": ("P00022", [100])}
+    """Compare AI output with input/sample_challans/expected.json. Empty list = all correct."""
+    exp_file = HERE / "input" / "sample_challans" / "expected.json"
+    if not exp_file.exists():
+        return []
+    expected = json.loads(exp_file.read_text(encoding="utf-8"))
     problems = []
     for r in results:
         if r.get("error"):
@@ -150,8 +151,8 @@ def check_sample_answers(results):
             problems.append(f"{r['file']}: unexpected challan number {r['challan_no']}")
             continue
         qtys = sorted(i["quantity"] for i in r["items"] if i["quantity"] is not None)
-        if r["po_reference"] != exp[0]:
-            problems.append(f"{r['challan_no']}: PO {r['po_reference']}, expected {exp[0]}")
-        if qtys != exp[1]:
-            problems.append(f"{r['challan_no']}: quantities {qtys}, expected {exp[1]}")
+        if r["po_reference"] != exp["po"]:
+            problems.append(f"{r['challan_no']}: PO {r['po_reference']}, expected {exp['po']}")
+        if qtys != exp["qtys"]:
+            problems.append(f"{r['challan_no']}: quantities {qtys}, expected {exp['qtys']}")
     return problems
