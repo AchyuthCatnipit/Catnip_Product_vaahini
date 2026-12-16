@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Chip,
+  CircularProgress,
   InputAdornment,
   Stack,
   TextField,
@@ -22,11 +23,10 @@ import OrderDialog from "../components/OrderDialog";
 import ReceiptDialog from "../components/ReceiptDialog";
 import { d } from "../utils/format";
 
-// What kind of event is this? (first match wins)
 const EVENTS = [
   [/To-Do done/i, "Task Done", "success"],
   [/Escalation/i, "Escalation", "error"],
-  [/below minimum|replenishment/i, "Low Stock", "error"],
+  [/below minimum|replenishment|Low-stock order/i, "Low Stock", "error"],
   [/RFQ emailed/i, "RFQ Sent", "primary"],
   [/Quotation email received/i, "Quote Received", "info"],
   [/extracted by AI/i, "AI Extraction", "secondary"],
@@ -49,7 +49,6 @@ const classify = (text) => {
     : { label: "Update", color: "default" };
 };
 
-// Odoo HTML -> safe plain text (DOMParser never runs scripts)
 const toText = (html) => {
   const withBreaks = (html || "")
     .replace(/<br\s*\/?>/gi, "\n")
@@ -70,6 +69,8 @@ const dayLabel = (s) =>
   });
 const timeLabel = (s) =>
   toDate(s).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+const openApprovals = () =>
+  window.dispatchEvent(new Event("vaahini:open-approvals"));
 
 function EventItem({ e, onOpen }) {
   const [open, setOpen] = useState(false);
@@ -138,6 +139,134 @@ function EventItem({ e, onOpen }) {
   );
 }
 
+function TaskCard({ t, today, onOpenDoc, onChanged }) {
+  const [marking, setMarking] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const late = t.due < today;
+  const isApproval = /Approve supplier selection|Confirm goods receipt/i.test(
+    t.task,
+  );
+  const isReorder = /replenishment/i.test(t.task);
+
+  const markDone = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/approvals/tasks/${t.id}/done`, { feedback });
+      onChanged();
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card sx={{ p: 2, borderColor: late ? "error.main" : undefined }}>
+      <Typography fontWeight={700}>{t.task}</Typography>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          my: 1,
+          flexWrap: "wrap",
+        }}
+      >
+        <Chip
+          size="small"
+          variant="outlined"
+          label={t.document}
+          clickable
+          onClick={() =>
+            onOpenDoc(
+              t.res_model === "stock.picking" ? "Receipt" : "Purchase",
+              t.res_id,
+            )
+          }
+        />
+        <Chip
+          size="small"
+          color={late ? "error" : "warning"}
+          variant={late ? "filled" : "outlined"}
+          label={late ? `Overdue - due ${d(t.due)}` : `Due ${d(t.due)}`}
+        />
+      </Box>
+      <Typography variant="body2" color="text.secondary">
+        {t.note}
+      </Typography>
+      <Typography variant="body2" sx={{ mt: 1 }}>
+        Assigned to <b>{t.assigned_to}</b>
+      </Typography>
+
+      {error && (
+        <Alert severity="error" sx={{ mt: 1 }}>
+          {error}
+        </Alert>
+      )}
+      {marking ? (
+        <Stack spacing={1} sx={{ mt: 1.5 }}>
+          <TextField
+            size="small"
+            fullWidth
+            autoFocus
+            label="What was done? (saved in the ERP)"
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+          />
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ justifyContent: "flex-end" }}
+          >
+            <Button
+              size="small"
+              onClick={() => setMarking(false)}
+              disabled={busy}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="small"
+              variant="contained"
+              onClick={markDone}
+              disabled={busy}
+              startIcon={busy ? <CircularProgress size={14} /> : null}
+            >
+              Confirm done
+            </Button>
+          </Stack>
+        </Stack>
+      ) : (
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ mt: 1.5, justifyContent: "flex-end" }}
+        >
+          {isApproval && (
+            <Button size="small" variant="contained" onClick={openApprovals}>
+              Open approval
+            </Button>
+          )}
+          {isReorder && (
+            <Button size="small" variant="contained" onClick={openApprovals}>
+              Choose vendor
+            </Button>
+          )}
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setMarking(true)}
+          >
+            Mark done
+          </Button>
+        </Stack>
+      )}
+    </Card>
+  );
+}
+
 export default function ActivityPage() {
   const [feed, setFeed] = useState([]);
   const [tasks, setTasks] = useState([]);
@@ -168,7 +297,6 @@ export default function ActivityPage() {
     return () => clearInterval(t);
   }, []);
 
-  // merge the same note posted on several documents at the same time
   const events = useMemo(() => {
     const map = new Map();
     for (const f of feed) {
@@ -316,52 +444,15 @@ export default function ActivityPage() {
                 Nothing waiting - all clear
               </Typography>
             )}
-            {tasks.map((t) => {
-              const late = t.due < today;
-              return (
-                <Card
-                  key={t.id}
-                  sx={{ p: 2, borderColor: late ? "error.main" : undefined }}
-                >
-                  <Typography fontWeight={700}>{t.task}</Typography>
-                  <Box
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 1,
-                      my: 1,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={t.document}
-                      clickable
-                      onClick={() =>
-                        t.res_model === "stock.picking"
-                          ? setReceipt(t.res_id)
-                          : setPo(t.res_id)
-                      }
-                    />
-                    <Chip
-                      size="small"
-                      color={late ? "error" : "warning"}
-                      variant={late ? "filled" : "outlined"}
-                      label={
-                        late ? `Overdue - due ${d(t.due)}` : `Due ${d(t.due)}`
-                      }
-                    />
-                  </Box>
-                  <Typography variant="body2" color="text.secondary">
-                    {t.note}
-                  </Typography>
-                  <Typography variant="body2" sx={{ mt: 1 }}>
-                    Assigned to <b>{t.assigned_to}</b>
-                  </Typography>
-                </Card>
-              );
-            })}
+            {tasks.map((t) => (
+              <TaskCard
+                key={t.id}
+                t={t}
+                today={today}
+                onOpenDoc={openDoc}
+                onChanged={load}
+              />
+            ))}
           </Stack>
         </SectionCard>
       </Box>

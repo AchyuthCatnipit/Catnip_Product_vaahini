@@ -22,6 +22,8 @@ import TimelineIcon from "@mui/icons-material/Timeline";
 import { useAuth } from "../auth/AuthContext";
 import Logo from "./Logo";
 import ApprovalCenter from "./ApprovalCenter";
+import NotificationBell from './NotificationBell'
+import ScheduleIcon from '@mui/icons-material/Schedule'
 
 const WIDTH = 230;
 const HEADER = 88;
@@ -30,6 +32,7 @@ const MENU = [
   { to: "/purchase", label: "Purchase", icon: <ShoppingCartIcon /> },
   { to: "/inventory", label: "Inventory", icon: <InventoryIcon /> },
   { to: "/activity", label: "Activity", icon: <TimelineIcon /> },
+  { to: "/triggers", label: "Triggers", icon: <ScheduleIcon /> }
 ];
 
 export default function Layout() {
@@ -85,6 +88,7 @@ export default function Layout() {
               Super Admin
             </Typography>
           </Box>
+          <NotificationBell />
           <ApprovalCenter />
           <Button
             variant="outlined"

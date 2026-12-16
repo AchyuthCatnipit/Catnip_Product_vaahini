@@ -9,7 +9,7 @@ from shared.odoo_client import OdooClient
 from . import models  # noqa: F401  (registers tables)
 from .config import CORS_ORIGINS
 from .db import Base, engine
-from .routers import activity, approvals, auth, dashboard, inventory, lowstock, purchase
+from .routers import activity, approvals, auth, dashboard, inventory, lowstock, notifications, purchase, triggers
 from .security import get_current_user
 
 Base.metadata.create_all(engine)
@@ -21,6 +21,20 @@ for r in (auth, dashboard, purchase, inventory, activity):
     app.include_router(r.router)
     app.include_router(approvals.router)
     app.include_router(lowstock.router)
+    app.include_router(triggers.router)
+    app.include_router(notifications.router)
+
+from .services import scheduler  # noqa: E402
+
+
+@app.on_event("startup")
+def start_scheduler():
+    scheduler.start()
+
+
+@app.on_event("shutdown")
+def stop_scheduler():
+    scheduler.stop()
 
 
 @app.get("/api/health", tags=["system"])

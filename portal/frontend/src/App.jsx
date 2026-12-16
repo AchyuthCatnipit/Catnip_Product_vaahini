@@ -7,6 +7,7 @@ import DashboardPage from "./pages/DashboardPage";
 import PurchasePage from "./pages/PurchasePage";
 import InventoryPage from "./pages/InventoryPage";
 import ActivityPage from "./pages/ActivityPage";
+import TriggersPage from "./pages/TriggersPage";
 
 function Protected({ children }) {
   const { user, ready } = useAuth();
@@ -37,6 +38,7 @@ export default function App() {
         <Route path="purchase" element={<PurchasePage />} />
         <Route path="inventory" element={<InventoryPage />} />
         <Route path="activity" element={<ActivityPage />} />
+        <Route path="triggers" element={<TriggersPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

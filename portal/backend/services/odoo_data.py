@@ -278,3 +278,42 @@ def attachment_file(att_id):
         return None
     a = rows[0]
     return a["name"], a.get("mimetype") or "application/octet-stream", base64.b64decode(a["datas"] or "")
+# ---- Products on each order in the list (one extra call for all orders)
+_list_orders_base = list_orders
+
+
+# ---- Products on each order in the list + search by product name / code
+_list_orders_base = list_orders
+
+
+def _product_order_ids(search):
+    lines = odoo().search_read("purchase.order.line",
+                               ["|", ["product_id.name", "ilike", search],
+                                ["product_id.default_code", "ilike", search]],
+                               ["order_id"])
+    return {l["order_id"][0] for l in lines}
+
+
+def list_orders(state=None, search=None, limit=200):
+    rows = _list_orders_base(state=state, search=search, limit=limit)
+    if search:
+        found = {r["id"] for r in rows}
+        extra_ids = _product_order_ids(search) - found
+        if extra_ids:
+            rows += [r for r in _list_orders_base(state=state, search=None, limit=limit) if r["id"] in extra_ids]
+            rows.sort(key=lambda r: r["id"], reverse=True)
+
+    ids = [r["id"] for r in rows]
+    by_order = {}
+    if ids:
+        lines = odoo().search_read("purchase.order.line",
+                                   [["order_id", "in", ids], ["product_id", "!=", False]],
+                                   ["order_id", "product_id", "product_qty"])
+        for l in lines:
+            full = l["product_id"][1]
+            code = full.split("]")[0].strip("[") if full.startswith("[") else ""
+            name = full.split("] ", 1)[1] if full.startswith("[") and "] " in full else full
+            by_order.setdefault(l["order_id"][0], []).append({"code": code, "name": name, "qty": l["product_qty"]})
+    for r in rows:
+        r["products"] = by_order.get(r["id"], [])
+    return rows

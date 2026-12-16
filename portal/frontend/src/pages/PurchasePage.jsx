@@ -4,6 +4,7 @@ import {
   Alert,
   Box,
   Card,
+  Chip,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -13,6 +14,7 @@ import {
   Tab,
   Tabs,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
@@ -22,7 +24,7 @@ import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import OrderDialog from "../components/OrderDialog";
 import { PoStatus, ReceiptStatus, billingLabel } from "../components/Chips";
-import { d, dt, inr } from "../utils/format";
+import { d, dt, inr, num } from "../utils/format";
 
 const TABS = [
   { key: "rfq", label: "Requests for Quotation" },
@@ -35,6 +37,54 @@ const TABS = [
 const ORDER_COLUMNS = [
   { field: "reference", headerName: "Reference", width: 100 },
   { field: "vendor", headerName: "Vendor", flex: 1.3, minWidth: 180 },
+  {
+    field: "products",
+    headerName: "Products",
+    flex: 1.6,
+    minWidth: 280,
+    sortable: false,
+    valueGetter: (v, row) =>
+      (row.products || [])
+        .map((p) => `${p.code} ${p.name} x ${p.qty}`)
+        .join(", "),
+    renderCell: (p) => {
+      const list = p.row.products || [];
+      if (!list.length) return "-";
+      return (
+        <Tooltip
+          arrow
+          title={
+            <Box sx={{ whiteSpace: "pre-line" }}>
+              {list
+                .map((x) => `${x.code} ${x.name} × ${num(x.qty)}`)
+                .join("\n")}
+            </Box>
+          }
+        >
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              height: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <Typography variant="body2" noWrap>
+              {list[0].name} × {num(list[0].qty)}
+            </Typography>
+            {list.length > 1 && (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={`+${list.length - 1} more`}
+              />
+            )}
+          </Box>
+        </Tooltip>
+      );
+    },
+  },
   { field: "source", headerName: "Source", flex: 1, minWidth: 150 },
   {
     field: "order_date",
@@ -177,7 +227,7 @@ export default function PurchasePage() {
           >
             <TextField
               size="small"
-              placeholder="Search PO number, vendor or source (e.g. UC1, REORDER)"
+              placeholder="Search PO number, vendor, product or source (e.g. gloves, P005, UC1)"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               sx={{ minWidth: 380 }}

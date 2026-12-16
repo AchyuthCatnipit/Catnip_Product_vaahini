@@ -11,11 +11,26 @@ router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
 class Decision(BaseModel):
     comment: str = ""
+    rejects: list[str] = []
+    adjustments: list[str] = []
+
+
+class TaskDone(BaseModel):
+    feedback: str = ""
 
 
 @router.get("")
 def list_approvals(refresh: bool = False, user=Depends(get_current_user)):
     return svc.pending_list(force=refresh)
+
+
+@router.post("/tasks/{task_id}/done")
+def task_done(task_id: int, body: TaskDone, user=Depends(get_current_user)):
+    try:
+        svc.complete_task(task_id, user, body.feedback.strip())
+        return {"ok": True}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
 
 
 @router.post("/{key}/{decision}")
@@ -25,10 +40,15 @@ def decide(key: str, decision: str, body: Decision, user=Depends(get_current_use
     if decision == "reject" and not body.comment.strip():
         raise HTTPException(400, "Please give a reason for rejecting")
     try:
-        return svc.act(key, decision, user, body.comment.strip())
+        result = svc.act(key, decision, user, body.comment.strip(), body.rejects, body.adjustments)
+        if key == "uc2" and decision == "approve" and result["ok"]:
+            from ..services import scheduler
+            scheduler.run_now("stock_check")
+        return result
     except ValueError as e:
         raise HTTPException(409, str(e))
     except RuntimeError as e:
         raise HTTPException(423, str(e))
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "The workflow took too long - check Activity in a minute")
+    
