@@ -1,4 +1,5 @@
 import { createTheme } from "@mui/material";
+import { GridEmpty } from "./components/EmptyState";
 
 // Sanmar colour scheme
 export const SANMAR = {
@@ -27,25 +28,35 @@ const theme = createTheme({
   },
   shape: { borderRadius: 12 },
   components: {
-        MuiCssBaseline: {
+    MuiCssBaseline: {
       styleOverrides: {
         body: { backgroundColor: SANMAR.dark },
-        // Stop Chrome's blue autofill background - keep fields black
-        'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active': {
-          WebkitBoxShadow: `0 0 0 1000px ${SANMAR.dark} inset !important`,
-          WebkitTextFillColor: `${SANMAR.light} !important`,
-          caretColor: SANMAR.light,
-          transition: 'background-color 99999s ease-in-out 0s',
+        "*": {
+          scrollbarWidth: "thin",
+          scrollbarColor: `${SANMAR.border} ${SANMAR.dark}`,
         },
+        // Stop Chrome's blue autofill background - keep fields black
+        "input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active":
+          {
+            WebkitBoxShadow: `0 0 0 1000px ${SANMAR.dark} inset !important`,
+            WebkitTextFillColor: `${SANMAR.light} !important`,
+            caretColor: SANMAR.light,
+            transition: "background-color 99999s ease-in-out 0s",
+          },
       },
     },
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
           backgroundColor: SANMAR.dark,
-          '& .MuiOutlinedInput-notchedOutline': { borderColor: SANMAR.border },
-          '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: SANMAR.green },
-          '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: SANMAR.lime, borderWidth: 2 },
+          "& .MuiOutlinedInput-notchedOutline": { borderColor: SANMAR.border },
+          "&:hover .MuiOutlinedInput-notchedOutline": {
+            borderColor: SANMAR.green,
+          },
+          "&.Mui-focused .MuiOutlinedInput-notchedOutline": {
+            borderColor: SANMAR.lime,
+            borderWidth: 2,
+          },
         },
       },
     },
@@ -90,12 +101,39 @@ const theme = createTheme({
         },
       },
     },
+    MuiDialog: {
+      styleOverrides: {
+        paper: {
+          border: `1px solid ${SANMAR.green}`,
+          backgroundColor: SANMAR.dark,
+          backgroundImage: "none",
+        },
+      },
+    },
+    MuiDialogTitle: {
+      defaultProps: { component: "div" },
+    },
     MuiButton: {
       styleOverrides: {
         root: { textTransform: "none", fontWeight: 700, fontSize: "1rem" },
       },
     },
     MuiDataGrid: {
+      defaultProps: {
+        showToolbar: true,
+        slots: { noRowsOverlay: GridEmpty, noResultsOverlay: GridEmpty },
+        slotProps: {
+          loadingOverlay: { variant: "skeleton", noRowsVariant: "skeleton" },
+          baseSelect: { native: true },
+          toolbar: {
+            csvOptions: {
+              utf8WithBom: true,
+              fileName: `VAAHINI-${new Date().toISOString().slice(0, 10)}`,
+            },
+            printOptions: { hideFooter: true, hideToolbar: true },
+          },
+        },
+      },
       styleOverrides: {
         root: {
           border: `1px solid ${SANMAR.border}`,

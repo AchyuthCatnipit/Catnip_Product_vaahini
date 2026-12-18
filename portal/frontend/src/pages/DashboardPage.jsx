@@ -26,6 +26,10 @@ import {
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import { SectionCard, StatTile } from "../components/Section";
+import PageHeader from "../components/PageHeader";
+import { CardsSkeleton } from "../components/EmptyState";
+import PeriodBar, { periodParams } from "../components/PeriodBar";
+
 const SHOW_AI_AND_BOTS = false; // turn on when use cases are integrated
 
 const inr = (v) =>
@@ -93,11 +97,12 @@ export default function DashboardPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [updated, setUpdated] = useState(null);
+  const [period, setPeriod] = useState({ key: "all" });
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get("/dashboard");
+      const res = await api.get("/dashboard", { params: periodParams(period) });
       setData(res.data);
       setError("");
       setUpdated(new Date());
@@ -106,7 +111,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [period]);
 
   useEffect(() => {
     load();
@@ -115,13 +120,7 @@ export default function DashboardPage() {
   }, [load]);
 
   if (!data) {
-    return error ? (
-      <Alert severity="error">{error}</Alert>
-    ) : (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 10 }}>
-        <CircularProgress />
-      </Box>
-    );
+    return <CardsSkeleton />;
   }
 
   const p = data.purchase;
@@ -146,39 +145,12 @@ export default function DashboardPage() {
 
   return (
     <Stack spacing={3}>
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 2,
-        }}
-      >
-        <Box>
-          <Typography variant="h4">Dashboard</Typography>
-          <Typography color="text.secondary">
-             Purchase Orders &nbsp;|&nbsp;  Goods
-            Receipt &amp; Reorder
-          </Typography>
-        </Box>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-          {updated && (
-            <Typography color="text.secondary">
-              Updated {updated.toLocaleTimeString()}
-            </Typography>
-          )}
-          <Button
-            variant="outlined"
-            color="success"
-            startIcon={<RefreshIcon />}
-            onClick={load}
-            disabled={loading}
-          >
-            Refresh
-          </Button>
-        </Box>
-      </Box>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Purchase Orders  |  Goods Receipt & Reorder"
+        onRefresh={load}
+      />
+      <PeriodBar value={period} onChange={setPeriod} />
       {error && <Alert severity="error">{error}</Alert>}
 
       {/* Row 1 - main tiles */}

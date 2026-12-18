@@ -317,3 +317,60 @@ def list_orders(state=None, search=None, limit=200):
     for r in rows:
         r["products"] = by_order.get(r["id"], [])
     return rows
+# ---- Dashboard numbers for a chosen period (dates are IST, Odoo stores UTC)
+from datetime import datetime as _dt, time as _time
+
+_IST = timedelta(hours=5, minutes=30)
+_FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def _utc_range(d_from, d_to):
+    start = _dt.combine(d_from, _time.min) - _IST
+    end = _dt.combine(d_to + timedelta(days=1), _time.min) - _IST
+    return start.strftime(_FMT), end.strftime(_FMT)
+
+
+def _ist_day(utc_text):
+    return (_dt.strptime(utc_text[:19], _FMT) + _IST).date().isoformat()
+
+
+def dashboard_period(date_from, date_to):
+    o = odoo()
+    f, t = date.fromisoformat(date_from), date.fromisoformat(date_to)
+    s, e = _utc_range(f, t)
+
+    created = o.search_read("purchase.order", [["create_date", ">=", s], ["create_date", "<", e]],
+                            ["state", "create_date"])
+    confirmed = o.search_read("purchase.order", [["state", "in", ["purchase", "done"]],
+                                                 ["date_approve", ">=", s], ["date_approve", "<", e]],
+                              ["amount_total", "date_approve", "partner_id"])
+    received = _count("stock.picking", [["picking_type_code", "=", "incoming"], ["state", "=", "done"],
+                                        ["date_done", ">=", s], ["date_done", "<", e]])
+
+    trend = {(f + timedelta(days=i)).isoformat(): {"rfqs_created": 0, "pos_confirmed": 0, "spend": 0.0}
+             for i in range((t - f).days + 1)}
+    for p in created:
+        d = _ist_day(p["create_date"])
+        if d in trend:
+            trend[d]["rfqs_created"] += 1
+    spend_by_vendor = defaultdict(float)
+    for p in confirmed:
+        spend_by_vendor[_name(p["partner_id"])] += p["amount_total"]
+        d = _ist_day(p["date_approve"]) if p["date_approve"] else ""
+        if d in trend:
+            trend[d]["pos_confirmed"] += 1
+            trend[d]["spend"] += p["amount_total"]
+
+    return {
+        "purchase": {
+            "rfqs_draft": sum(1 for p in created if p["state"] == "draft"),
+            "rfqs_sent": sum(1 for p in created if p["state"] == "sent"),
+            "rfqs_created": len(created),
+            "pos_confirmed": len(confirmed),
+            "total_spend": round(sum(p["amount_total"] for p in confirmed), 2),
+            "spend_by_vendor": [{"vendor": v, "spend": round(x, 2)}
+                                for v, x in sorted(spend_by_vendor.items(), key=lambda i: -i[1])],
+        },
+        "inventory": {"receipts_done": received},
+        "trend": [{"day": d, **v} for d, v in trend.items()],
+    }

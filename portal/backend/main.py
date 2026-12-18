@@ -9,10 +9,18 @@ from shared.odoo_client import OdooClient
 from . import models  # noqa: F401  (registers tables)
 from .config import CORS_ORIGINS
 from .db import Base, engine
-from .routers import activity, approvals, auth, dashboard, inventory, lowstock, notifications, purchase, triggers
+from .routers import activity, approvals, audit, auth, password_reset, dashboard, inventory, lowstock, notifications, profile, purchase, triggers, users
 from .security import get_current_user
 
 Base.metadata.create_all(engine)
+from sqlalchemy import inspect, text  # noqa: E402
+
+_cols = {c["name"] for c in inspect(engine).get_columns("users")}
+with engine.begin() as _conn:
+    if "phone" not in _cols:
+        _conn.execute(text("ALTER TABLE users ADD COLUMN phone VARCHAR(30) DEFAULT ''"))
+    if "avatar" not in _cols:
+        _conn.execute(text("ALTER TABLE users ADD COLUMN avatar VARCHAR(64) DEFAULT ''"))
 
 app = FastAPI(title="VAAHINI Portal API", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True,
@@ -23,7 +31,10 @@ for r in (auth, dashboard, purchase, inventory, activity):
     app.include_router(lowstock.router)
     app.include_router(triggers.router)
     app.include_router(notifications.router)
-
+    app.include_router(users.router)
+    app.include_router(audit.router)
+    app.include_router(profile.router)
+    app.include_router(password_reset.router)
 from .services import scheduler  # noqa: E402
 
 

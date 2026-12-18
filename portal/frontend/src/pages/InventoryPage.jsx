@@ -20,6 +20,7 @@ import { StatTile } from "../components/Section";
 import { PickStatus } from "../components/Chips";
 import ReceiptDialog from "../components/ReceiptDialog";
 import { d, dt, inr, inrShort, num } from "../utils/format";
+import PageHeader from "../components/PageHeader";
 
 const TABS = [
   { key: "stock", label: "Stock Levels" },
@@ -360,13 +361,11 @@ export default function InventoryPage() {
 
   return (
     <Stack spacing={2}>
-      <Box>
-        <Typography variant="h4">Inventory</Typography>
-        <Typography color="text.secondary">
-          Stock, goods receipts, late deliveries and delivery challans - live
-          from the ERP
-        </Typography>
-      </Box>
+      <PageHeader
+        title="Inventory"
+        subtitle="Stock, goods receipts, late deliveries and delivery challans - live from the ERP"
+        onRefresh={load}
+      />
 
       <Box
         sx={{

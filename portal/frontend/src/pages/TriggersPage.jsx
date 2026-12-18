@@ -22,6 +22,7 @@ import { DataGrid } from "@mui/x-data-grid";
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import { SectionCard } from "../components/Section";
+import PageHeader from "../components/PageHeader";
 
 const RESULT = {
   ok: ["Done", "success"],
@@ -344,12 +345,11 @@ export default function TriggersPage() {
 
   return (
     <Stack spacing={2}>
-      <Box>
-        <Typography variant="h4">Triggers</Typography>
-        <Typography color="text.secondary">
-          When each bot runs by itself - and what it did last time
-        </Typography>
-      </Box>
+      <PageHeader
+        title="Triggers"
+        subtitle="When each bot runs by itself - and what it did last time"
+        onRefresh={load}
+      />
       {error && (
         <Alert severity="error" onClose={() => setError("")}>
           {error}

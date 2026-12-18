@@ -22,6 +22,10 @@ import { SectionCard, StatTile } from "../components/Section";
 import OrderDialog from "../components/OrderDialog";
 import ReceiptDialog from "../components/ReceiptDialog";
 import { d } from "../utils/format";
+import PageHeader from "../components/PageHeader";
+import EmptyState from "../components/EmptyState";
+import TaskAltIcon from "@mui/icons-material/TaskAlt";
+import SearchOffIcon from "@mui/icons-material/SearchOff";
 
 const EVENTS = [
   [/To-Do done/i, "Task Done", "success"],
@@ -338,13 +342,11 @@ export default function ActivityPage() {
 
   return (
     <Stack spacing={2}>
-      <Box>
-        <Typography variant="h4">Activity</Typography>
-        <Typography color="text.secondary">
-          Everything the bots and people did in the ERP, and what is waiting for
-          a person
-        </Typography>
-      </Box>
+      <PageHeader
+        title="Activity"
+        subtitle="Everything the bots and people did in the ERP, and what is waiting for a person"
+        onRefresh={load}
+      />
 
       <Box
         sx={{
@@ -407,19 +409,21 @@ export default function ActivityPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               sx={{ minWidth: 260, flexGrow: 1 }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon />
-                  </InputAdornment>
-                ),
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon />
+                    </InputAdornment>
+                  ),
+                },
               }}
             />
           </Stack>
           <Box sx={{ maxHeight: "70vh", overflowY: "auto", pr: 1 }}>
-            {days.length === 0 && (
+            {tasks.length === 0 && (
               <Typography color="text.secondary">
-                No activity matches the filter
+                Nothing waiting - all clear
               </Typography>
             )}
             {days.map((day) => (

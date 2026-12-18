@@ -25,6 +25,7 @@ import { SANMAR } from "../theme";
 import OrderDialog from "../components/OrderDialog";
 import { PoStatus, ReceiptStatus, billingLabel } from "../components/Chips";
 import { d, dt, inr, num } from "../utils/format";
+import PageHeader from "../components/PageHeader";
 
 const TABS = [
   { key: "rfq", label: "Requests for Quotation" },
@@ -187,13 +188,10 @@ export default function PurchasePage() {
 
   return (
     <Stack spacing={2}>
-      <Box>
-        <Typography variant="h4">Purchase</Typography>
-        <Typography color="text.secondary">
-          RFQs, purchase orders and vendors - live from the ERP
-        </Typography>
-      </Box>
-
+      <PageHeader
+        title="Purchase"
+        subtitle="RFQs, purchase orders and vendors - live from the ERP"
+      />
       <Card sx={{ px: 1 }}>
         <Tabs
           value={tab}
@@ -231,12 +229,14 @@ export default function PurchasePage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               sx={{ minWidth: 380 }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon />
-                  </InputAdornment>
-                ),
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon />
+                    </InputAdornment>
+                  ),
+                },
               }}
             />
             <Typography color="text.secondary">
