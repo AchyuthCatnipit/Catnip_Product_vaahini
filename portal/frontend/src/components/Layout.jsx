@@ -41,6 +41,8 @@ import api from "../api";
 import Logo from "./Logo";
 import ApprovalCenter from "./ApprovalCenter";
 import NotificationBell from "./NotificationBell";
+import AssessmentIcon from '@mui/icons-material/Assessment'
+import TaskAltIcon from '@mui/icons-material/TaskAlt'
 
 const FULL = 240;
 const MINI = 72;
@@ -55,6 +57,8 @@ const SECTIONS = [
       { to: "/purchase", label: "Purchase", icon: <ShoppingCartIcon /> },
       { to: "/inventory", label: "Inventory", icon: <InventoryIcon /> },
       { to: "/activity", label: "Activity", icon: <TimelineIcon /> },
+      { to: "/reports", label: "Reports", icon: <AssessmentIcon /> },
+      { to: "/approvals-history", label: "Approvals History", icon: <TaskAltIcon /> }
     ],
   },
   {

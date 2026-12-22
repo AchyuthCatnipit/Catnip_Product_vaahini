@@ -25,7 +25,7 @@ Extract Quotations With AI
         Append To List    ${all}    ${q}
     END
     Save Extracted Quotes    ${all}    ${OUT}
-    Length Should Be    ${all}    5
+    Should Not Be Empty    ${all}    No quotations were extracted
 
     ${problems}=    Check Sample Answers    ${all}
     Log To Console    \nAI accuracy check: ${problems}

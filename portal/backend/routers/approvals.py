@@ -40,6 +40,7 @@ def decide(key: str, decision: str, body: Decision, user=Depends(get_current_use
     if decision == "reject" and not body.comment.strip():
         raise HTTPException(400, "Please give a reason for rejecting")
     try:
+        # svc.act() also saves the approval-history snapshot
         result = svc.act(key, decision, user, body.comment.strip(), body.rejects, body.adjustments)
         if key == "uc2" and decision == "approve" and result["ok"]:
             from ..services import scheduler
@@ -51,4 +52,3 @@ def decide(key: str, decision: str, body: Decision, user=Depends(get_current_use
         raise HTTPException(423, str(e))
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "The workflow took too long - check Activity in a minute")
-    

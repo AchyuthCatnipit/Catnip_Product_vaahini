@@ -16,3 +16,4 @@ pyjwt
 bcrypt
 apscheduler
 python-multipart
+reportlab

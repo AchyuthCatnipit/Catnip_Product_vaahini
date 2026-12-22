@@ -15,3 +15,6 @@ demo/archive/
 portal/backend/portal.db
 portal/backend/portal.db
 portal/backend/uploads/
+
+test_challan_*.pdf
+vaahini-po/input/processed/

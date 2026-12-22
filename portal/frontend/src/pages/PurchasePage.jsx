@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -26,6 +26,9 @@ import OrderDialog from "../components/OrderDialog";
 import { PoStatus, ReceiptStatus, billingLabel } from "../components/Chips";
 import { d, dt, inr, num } from "../utils/format";
 import PageHeader from "../components/PageHeader";
+import { Button } from "@mui/material";
+import AddIcon from "@mui/icons-material/Add";
+import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 
 const TABS = [
   { key: "rfq", label: "Requests for Quotation" },
@@ -149,6 +152,7 @@ const ORDER_COLUMNS = [
 
 export default function PurchasePage() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const tab = params.get("tab") || "po";
   const [search, setSearch] = useState("");
   const [rows, setRows] = useState([]);
@@ -191,6 +195,24 @@ export default function PurchasePage() {
       <PageHeader
         title="Purchase"
         subtitle="RFQs, purchase orders and vendors - live from the ERP"
+        actions={
+          <Stack direction="row" spacing={1}>
+            <Button
+              variant="outlined"
+              startIcon={<EmojiEventsIcon />}
+              onClick={() => navigate("/purchase/vendor-ranking")}
+            >
+              Vendor ranking
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => navigate("/purchase/new-request")}
+            >
+              New purchase request
+            </Button>
+          </Stack>
+        }
       />
       <Card sx={{ px: 1 }}>
         <Tabs
@@ -265,7 +287,7 @@ export default function PurchasePage() {
             rows={vendors}
             loading={loading}
             disableRowSelectionOnClick
-            onRowClick={(p) => setVendor(p.row)}
+            onRowClick={(p) => navigate(`/purchase/vendor/${p.row.id}`)}
             sx={{ "& .MuiDataGrid-row": { cursor: "pointer" } }}
             columns={[
               { field: "name", headerName: "Vendor", flex: 1.4, minWidth: 200 },

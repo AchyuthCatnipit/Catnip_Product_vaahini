@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -21,6 +21,7 @@ import { PickStatus } from "../components/Chips";
 import ReceiptDialog from "../components/ReceiptDialog";
 import { d, dt, inr, inrShort, num } from "../utils/format";
 import PageHeader from "../components/PageHeader";
+import { UploadChallanButton } from "../components/ChallanUpload";
 
 const TABS = [
   { key: "stock", label: "Stock Levels" },
@@ -307,6 +308,7 @@ const grid = { "& .MuiDataGrid-row": { cursor: "pointer" } };
 
 export default function InventoryPage() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const tab = params.get("tab") || "stock";
   const [data, setData] = useState({
     stock: [],
@@ -365,6 +367,7 @@ export default function InventoryPage() {
         title="Inventory"
         subtitle="Stock, goods receipts, late deliveries and delivery challans - live from the ERP"
         onRefresh={load}
+        actions={<UploadChallanButton />}
       />
 
       <Box
@@ -456,10 +459,16 @@ export default function InventoryPage() {
             columns={STOCK_COLUMNS}
             loading={loading}
             getRowId={(r) => r.product_id}
+            onRowClick={(p) =>
+              navigate(`/inventory/product/${p.row.product_id}`)
+            }
+            sx={{
+              "& .low": { bgcolor: "rgba(244, 67, 54, 0.08)" },
+              "& .MuiDataGrid-row": { cursor: "pointer" },
+            }}
             disableRowSelectionOnClick
             hideFooter
             getRowClassName={(p) => (p.row.status === "LOW" ? "low" : "")}
-            sx={{ "& .low": { bgcolor: "rgba(244, 67, 54, 0.08)" } }}
           />
         </Box>
       )}

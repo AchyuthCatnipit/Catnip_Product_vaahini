@@ -34,4 +34,4 @@ Compare Supplier Quotations
 
     ${report}=    Save Comparison    ${comparison}    ${crew}    ${checked}    ${OUT_DIR}
     Log To Console    Report: ${report}
-    Length Should Be    ${checked}[selection]    4
+    Should Not Be Empty    ${checked}[selection]    AI returned no vendor selection

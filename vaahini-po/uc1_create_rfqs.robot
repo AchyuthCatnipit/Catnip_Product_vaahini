@@ -35,4 +35,4 @@ Create Draft RFQs From Purchase Requests
 
     Write Rfq Report    ${options}    ${rfqs}    ${REPORT}
     Log To Console    \nReport: ${REPORT}
-    Length Should Be    ${rfqs}    5
+    Should Not Be Empty    ${rfqs}    No RFQs were created

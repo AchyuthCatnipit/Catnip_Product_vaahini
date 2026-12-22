@@ -56,7 +56,7 @@ def _uc2_proposals(thread_id):
     """Read the paused UC2 workflow state (the receipt proposals) from its LangGraph checkpoint."""
     if str(GRN) not in sys.path:
         sys.path.insert(0, str(GRN))
-    import uc2_receipt_flow as flow
+        import uc2_receipt_flow as flow  # type: ignore  (added to sys.path at runtime)
     from langgraph.checkpoint.sqlite import SqliteSaver
     conn = sqlite3.connect(str(flow.OUT / "uc2_workflow.db"), check_same_thread=False)
     try:

@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import threading
+import shutil
 from datetime import datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -68,16 +69,38 @@ def _with_note(ids, text):
 
 
 # ------------------------------------------------------------------ jobs
+def _archive_requests():
+    """Keep a copy of every processed request file as a record."""
+    folder = REQUESTS_FILE.parent / "processed"
+    folder.mkdir(exist_ok=True)
+    shutil.copy2(REQUESTS_FILE, folder / f"requests_{datetime.now():%Y%m%d_%H%M%S}.xlsx")
+
+
 def job_uc1_requests():
+    # An earlier run created the RFQs but emailing failed: retry ONLY the email step
+    if STATE.get("uc1_send_pending"):
+        _step("UC1 step 5: email RFQs to vendors (retry)", robot("uc1_send", "vaahini-po/uc1_send_rfqs.robot"))
+        STATE.pop("uc1_send_pending", None)
+        _save_state()
+        return "RFQs emailed to vendors (retry after an earlier failure)"
+
     if not REQUESTS_FILE.exists():
-        raise Skip("No purchase request file in vaahini-po/input")
+        raise Skip("No new purchase requests")
     mtime = REQUESTS_FILE.stat().st_mtime
     if mtime <= STATE.get("requests_mtime", 0):
         raise Skip("No new purchase requests")
+
     _step("UC1 steps 1-4: validate requests, create draft RFQs", robot("uc1_rfqs", "vaahini-po/uc1_create_rfqs.robot"))
-    _step("UC1 step 5: email RFQs to vendors", robot("uc1_send", "vaahini-po/uc1_send_rfqs.robot"))
+    # Mark the file processed straight away, so a later failure can never create the RFQs twice
     STATE["requests_mtime"] = mtime
+    STATE["uc1_send_pending"] = True
     STATE.pop("uc1_compared", None)
+    _save_state()
+    _archive_requests()
+
+    _step("UC1 step 5: email RFQs to vendors", robot("uc1_send", "vaahini-po/uc1_send_rfqs.robot"))
+    STATE.pop("uc1_send_pending", None)
+    _save_state()
     return "New purchase requests processed - RFQs emailed to vendors"
 
 
