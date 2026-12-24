@@ -45,12 +45,14 @@ def decide(key: str, decision: str, body: Decision, user=Depends(get_current_use
     if decision == "reject" and not body.comment.strip():
         raise HTTPException(400, "Please give a reason for rejecting")
     try:
-        # svc.act() also saves the approval-history snapshot
+        # svc.act() checks the step (PM / Management) and saves the approval-history snapshot
         result = svc.act(key, decision, user, body.comment.strip(), body.rejects, body.adjustments)
         if key == "uc2" and decision == "approve" and result["ok"]:
             from ..services import scheduler
             scheduler.run_now("stock_check")
         return result
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
     except ValueError as e:
         raise HTTPException(409, str(e))
     except RuntimeError as e:

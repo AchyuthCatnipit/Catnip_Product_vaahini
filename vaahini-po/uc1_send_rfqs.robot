@@ -17,7 +17,7 @@ Send RFQs To Vendors
     Sleep    2s
     Log To Console    \nChecking Mailpit...
     FOR    ${s}    IN    @{sent}
-        IF    '${s}[status]' in ['SENT', 'ALREADY SENT']
+        IF    '${s}[status]' == 'SENT'
             ${subject}=    Check Rfq Email Received    ${s}[rfq]    ${s}[email]
             Log To Console    OK: ${subject}
         END

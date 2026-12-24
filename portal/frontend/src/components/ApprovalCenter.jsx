@@ -473,6 +473,7 @@ function LowStockCard({ item, onDone }) {
 }
 
 export default function ApprovalCenter() {
+  const { user } = useAuth();
   const [items, setItems] = useState([]);
   const [low, setLow] = useState([]);
   const [open, setOpen] = useState(false);
@@ -481,13 +482,21 @@ export default function ApprovalCenter() {
 
   const load = async (refresh = false) => {
     const params = refresh ? { refresh: true } : {};
-    const { user } = useAuth();
     const [a, l] = await Promise.allSettled([
       api.get("/approvals", { params }),
-      can(user, "approve.lowstock") ? api.get("/lowstock/alerts", { params }) : Promise.resolve({ data: [] }),
+      can(user, "approve.lowstock")
+        ? api.get("/lowstock/alerts", { params })
+        : Promise.resolve({ data: [] }),
     ]);
     const pending =
-      a.status === "fulfilled" ? a.value.data.filter((x) => x.pending && can(user, `approve.${x.key}`)) : [];
+      a.status === "fulfilled"
+        ? a.value.data.filter(
+            (x) =>
+              x.pending &&
+              (user?.role === "super_admin" ||
+                (x.deciders || []).includes(user?.role)),
+          )
+        : [];
     const alerts = l.status === "fulfilled" ? l.value.data : [];
     setItems(pending);
     setLow(alerts);

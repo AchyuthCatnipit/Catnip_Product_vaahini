@@ -19,6 +19,8 @@ from ..services.odoo_data import odoo
 
 from fastapi import Depends
 from ..permissions import allow
+from ..permissions import can
+
 
 PO_DIR = str(ROOT / "vaahini-po")
 if PO_DIR not in sys.path:
@@ -190,19 +192,55 @@ def submit(body: Rows, request: Request, user=Depends(get_current_user), db: Ses
     return {"batch": batch, "submitted": len(valid), "skipped": len(checked) - len(valid), "rows": checked}
 
 
+STEPS = ["Submitted", "RFQs sent", "Quotes in", "PO confirmed", "Delivered"]
+
+
+def _progress(rfqs):
+    """Where a request is now: step = index of the last completed step in STEPS."""
+    if not rfqs:
+        return {"step": 0, "label": "Submitted - the bot is creating RFQs", "tone": "info"}
+    confirmed = [r for r in rfqs if r["state"] in ("purchase", "done")]
+    if confirmed:
+        receipts = {r["receipt"] for r in confirmed}
+        if receipts == {"full"}:
+            return {"step": 4, "label": "Delivered", "tone": "success"}
+        if receipts & {"partial", "full"}:
+            return {"step": 3, "label": "Partly delivered - rest is on backorder", "tone": "warning"}
+        return {"step": 3, "label": "PO confirmed - waiting for delivery", "tone": "success"}
+    if all(r["state"] == "cancel" for r in rfqs):
+        return {"step": 2, "label": "Not ordered (rejected or cancelled)", "tone": "error"}
+    live = [r for r in rfqs if r["state"] != "cancel"]
+    quoted = sum(1 for r in live if r["quoted"])
+    if quoted:
+        if quoted == len(live):
+            return {"step": 2, "label": f"Quotes in ({quoted}/{len(live)}) - waiting for approval", "tone": "info"}
+        return {"step": 1, "label": f"Quotes coming in ({quoted}/{len(live)})", "tone": "info"}
+    return {"step": 1, "label": "RFQs sent to vendors - waiting for quotes", "tone": "info"}
+
+
 @router.get("/history")
-def history(user=Depends(get_current_user)):
+def history(mine: bool = False, user=Depends(get_current_user)):
     if not HISTORY.exists():
         return []
-    items = [json.loads(x) for x in HISTORY.read_text(encoding="utf-8").splitlines() if x.strip()][-30:]
+    items = [json.loads(x) for x in HISTORY.read_text(encoding="utf-8").splitlines() if x.strip()]
+    # A Requester only ever sees their own requests; others can choose "Mine only"
+    if mine or not can(user, "purchase.view"):
+        items = [h for h in items if h.get("user") == user.email]
+    items = items[-50:]
     items.reverse()
     o = odoo()
     for h in items:
-        h["rfqs"] = [{"id": p["id"], "name": p["name"], "vendor": p["partner_id"][1], "state": p["state"]}
-                     for p in o.search_read("purchase.order", [["origin", "ilike", h["batch"]]],
-                                            ["name", "partner_id", "state"])]
+        pos = o.search_read("purchase.order", [["origin", "ilike", h["batch"]]],
+                            ["name", "partner_id", "state", "receipt_status"], order="id")
+        ids = [p["id"] for p in pos]
+        quoted = {m["res_id"] for m in o.search_read(
+            "mail.message", [["model", "=", "purchase.order"], ["res_id", "in", ids],
+                             ["body", "ilike", "Quotation extracted by AI"]], ["res_id"])} if ids else set()
+        h["rfqs"] = [{"id": p["id"], "name": p["name"], "vendor": p["partner_id"][1], "state": p["state"],
+                      "receipt": p.get("receipt_status") or "", "quoted": p["id"] in quoted} for p in pos]
+        h["progress"] = _progress(h["rfqs"])
+        h["steps"] = STEPS
     return items
-
 
 @router.get("/template")
 def template(user=Depends(get_current_user)):

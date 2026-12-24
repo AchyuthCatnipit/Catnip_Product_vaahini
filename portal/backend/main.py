@@ -9,7 +9,7 @@ from shared.odoo_client import OdooClient
 from . import models  # noqa: F401  (registers tables)
 from .config import CORS_ORIGINS
 from .db import Base, engine
-from .routers import activity, approvals, approval_history, audit, auth, challans, dashboard, inventory, lowstock, notifications, password_reset, products, profile, purchase, requests, reports, triggers, users, vendors
+from .routers import activity, approvals, approval_history, audit, auth, challans, dashboard, inventory, lowstock, notifications, password_reset, products, profile, purchase, requests, reports, settings, triggers, users, vendors
 from .security import get_current_user
 
 Base.metadata.create_all(engine)
@@ -51,6 +51,7 @@ for r in (auth, dashboard, purchase, inventory, activity):
     app.include_router(challans.router )
     app.include_router(reports.router)
     app.include_router(approval_history.router)
+    app.include_router(settings.router)
 from .services import scheduler  # noqa: E402
 
 

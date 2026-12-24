@@ -108,7 +108,7 @@ def history(limit=300):
             row["items"] = [a.get("task", "")]
         else:
             d = a.get("decision", "")
-            row["decision"] = {"approve": "Approved", "reject": "Rejected"}.get(d, str(d).capitalize())
+            row["decision"] = {"approve": "Approved", "reject": "Rejected", "approve-level1": "Approved (step 1 of 2)"}.get(d, str(d).capitalize())
             if a.get("ok") is False:
                 row["decision"] += " (failed)"
             snap = next((x for x in details if x.get("flow") == flow and at and _dt(x.get("at"))

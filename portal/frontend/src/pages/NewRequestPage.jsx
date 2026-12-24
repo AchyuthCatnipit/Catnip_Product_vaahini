@@ -8,9 +8,11 @@ import {
   Card,
   Chip,
   CircularProgress,
+  FormControlLabel,
   IconButton,
   MenuItem,
   Stack,
+  Switch,
   Tab,
   Tabs,
   TextField,
@@ -25,9 +27,10 @@ import UploadFileIcon from "@mui/icons-material/UploadFile";
 import DownloadIcon from "@mui/icons-material/Download";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
-import DataGrid from '../components/AppGrid';
+import DataGrid from "../components/AppGrid";
 import api, { errorText } from "../api";
 import { useAuth } from "../auth/AuthContext";
+import { can } from "../auth/permissions";
 import PageHeader from "../components/PageHeader";
 import DetailActions from "../components/DetailActions";
 import { SectionCard } from "../components/Section";
@@ -55,8 +58,13 @@ const plus = (days) => {
   d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 };
+const TONE = {
+  success: "#5FD34A",
+  warning: "#FFB020",
+  error: "#FF5A5A",
+  info: "#29B6F6",
+};
 
-// White calendar icon on the dark theme
 // Green calendar icon on the dark theme
 const CAL_ICON =
   "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%235FD34A' d='M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2zM7 12h5v5H7z'/></svg>\")";
@@ -132,10 +140,65 @@ function CheckResults({ results }) {
   );
 }
 
+// Compact 5-step timeline: Submitted -> RFQs sent -> Quotes in -> PO confirmed -> Delivered
+function Timeline({ progress, steps }) {
+  const colour = TONE[progress.tone] || TONE.info;
+  return (
+    <Box sx={{ py: 0.75, width: "100%" }}>
+      <Box sx={{ display: "flex", alignItems: "center" }}>
+        {steps.map((s, i) => {
+          const done = i <= progress.step;
+          return (
+            <Box
+              key={s}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                flex: i < steps.length - 1 ? 1 : "none",
+              }}
+            >
+              <Tooltip title={s}>
+                <Box
+                  sx={{
+                    width: 12,
+                    height: 12,
+                    borderRadius: "50%",
+                    flexShrink: 0,
+                    bgcolor: done ? colour : "transparent",
+                    border: `2px solid ${done ? colour : "rgba(255,255,255,0.25)"}`,
+                  }}
+                />
+              </Tooltip>
+              {i < steps.length - 1 && (
+                <Box
+                  sx={{
+                    flex: 1,
+                    height: 2,
+                    mx: 0.5,
+                    bgcolor:
+                      i < progress.step ? colour : "rgba(255,255,255,0.15)",
+                  }}
+                />
+              )}
+            </Box>
+          );
+        })}
+      </Box>
+      <Typography
+        variant="caption"
+        sx={{ color: colour, fontWeight: 700, display: "block", mt: 0.5 }}
+      >
+        {progress.label}
+      </Typography>
+    </Box>
+  );
+}
+
 export default function NewRequestPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const fileRef = useRef(null);
+  const isRequester = !can(user, "purchase.view"); // requester: only own requests, no purchase pages
   const [tab, setTab] = useState("form");
   const [products, setProducts] = useState([]);
   const [department, setDepartment] = useState("");
@@ -146,10 +209,11 @@ export default function NewRequestPage() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState(null);
   const [history, setHistory] = useState([]);
+  const [mine, setMine] = useState(false);
 
   const loadHistory = () =>
     api
-      .get("/requests/history")
+      .get("/requests/history", { params: { mine: mine || undefined } })
       .then((r) => setHistory(r.data))
       .catch(() => {});
   useEffect(() => {
@@ -157,8 +221,12 @@ export default function NewRequestPage() {
       .get("/requests/options")
       .then((r) => setProducts(r.data.products))
       .catch((e) => setMsg({ type: "error", text: errorText(e) }));
-    loadHistory();
   }, []);
+  useEffect(() => {
+    loadHistory();
+    const t = setInterval(loadHistory, 60000);
+    return () => clearInterval(t);
+  }, [mine]); // eslint-disable-line
   useEffect(() => {
     if (!requestedBy && user?.full_name) setRequestedBy(user.full_name);
   }, [user]); // eslint-disable-line
@@ -208,7 +276,7 @@ export default function NewRequestPage() {
         type: "success",
         text:
           `${r.data.submitted} request(s) sent as ${r.data.batch}${r.data.skipped ? ` (${r.data.skipped} skipped)` : ""}. ` +
-          'The UC1 bot is creating and emailing the RFQs now - watch 📢 for "RFQ emailed".',
+          "The bot is creating and emailing the RFQs now - follow the progress below.",
       });
       setRows([blank()]);
       setUploaded(null);
@@ -242,14 +310,21 @@ export default function NewRequestPage() {
   const filled = rows.filter(
     (r) => r.product_code && r.quantity && r.required_by,
   );
+  const openPo = (id) => {
+    if (!isRequester) navigate(`/purchase/order/${id}`);
+  };
 
   return (
     <Stack spacing={2}>
       <PageHeader
-        title="New Purchase Request"
-        subtitle="Ask for materials - the UC1 bot creates and emails the RFQs"
+        title={isRequester ? "My Requests" : "New Purchase Request"}
+        subtitle={
+          isRequester
+            ? "Ask for materials and follow each request until it is delivered"
+            : "Ask for materials - the UC1 bot creates and emails the RFQs"
+        }
         onRefresh={loadHistory}
-        actions={<DetailActions backTo="/purchase" />}
+        actions={isRequester ? null : <DetailActions backTo="/purchase" />}
       />
       {msg && (
         <Alert severity={msg.type} onClose={() => setMsg(null)}>
@@ -273,7 +348,7 @@ export default function NewRequestPage() {
       </Card>
 
       {tab === "form" && (
-        <SectionCard title="Requests">
+        <SectionCard title="New Request">
           <Stack spacing={2}>
             <Box
               sx={{
@@ -529,34 +604,74 @@ export default function NewRequestPage() {
         </SectionCard>
       )}
 
-      <SectionCard title="Request History">
-        <Box sx={{ height: 380 }}>
+      <SectionCard
+        title={isRequester ? "My Requests" : "Request History"}
+        action={
+          !isRequester && (
+            <FormControlLabel
+              sx={{ mr: 0 }}
+              label="Mine only"
+              control={
+                <Switch
+                  size="small"
+                  checked={mine}
+                  onChange={(e) => setMine(e.target.checked)}
+                />
+              }
+            />
+          )
+        }
+      >
+        <Box sx={{ height: 440 }}>
           <DataGrid
             rows={history.map((h) => ({ id: h.batch, ...h }))}
             density="compact"
             disableRowSelectionOnClick
             getRowHeight={() => "auto"}
+            sx={{
+              border: 0,
+              "& .MuiDataGrid-cell": { py: 0.75, alignItems: "center" },
+            }}
             columns={[
               {
                 field: "at",
                 headerName: "Submitted",
-                width: 170,
+                width: 160,
                 renderCell: (p) => dt(p.row.at),
               },
-              { field: "by", headerName: "By", width: 150 },
-              { field: "batch", headerName: "Batch", width: 190 },
+              ...(isRequester
+                ? []
+                : [{ field: "by", headerName: "By", width: 140 }]),
               {
                 field: "items",
                 headerName: "Products",
                 flex: 1,
-                minWidth: 220,
+                minWidth: 200,
                 valueGetter: (v) => (v || []).join(", "),
+                renderCell: (p) => (
+                  <Typography variant="body2" sx={{ whiteSpace: "normal" }}>
+                    {(p.row.items || []).join(", ")}
+                  </Typography>
+                ),
+              },
+              {
+                field: "progress",
+                headerName: "Status",
+                width: 300,
+                sortable: false,
+                valueGetter: (v) => v?.label || "",
+                renderCell: (p) =>
+                  p.row.progress ? (
+                    <Timeline progress={p.row.progress} steps={p.row.steps} />
+                  ) : (
+                    "-"
+                  ),
               },
               {
                 field: "rfqs",
-                headerName: "RFQs created",
+                headerName: "RFQs / POs",
                 flex: 1,
-                minWidth: 240,
+                minWidth: 220,
                 sortable: false,
                 valueGetter: (v) => (v || []).map((x) => x.name).join(", "),
                 renderCell: (p) => (
@@ -574,15 +689,23 @@ export default function NewRequestPage() {
                           key={x.id}
                           size="small"
                           variant="outlined"
-                          clickable
-                          label={`${x.name} · ${x.vendor}`}
-                          onClick={() => navigate(`/purchase/order/${x.id}`)}
+                          clickable={!isRequester}
+                          color={
+                            x.state === "purchase" || x.state === "done"
+                              ? "success"
+                              : x.state === "cancel"
+                                ? "default"
+                                : "primary"
+                          }
+                          label={`${x.name} · ${x.vendor}${x.state === "cancel" ? " (cancelled)" : ""}`}
+                          onClick={() => openPo(x.id)}
                         />
                       ))
                     )}
                   </Stack>
                 ),
               },
+              { field: "batch", headerName: "Batch", width: 180 },
             ]}
           />
         </Box>

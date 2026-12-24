@@ -129,6 +129,8 @@ export default function UsersPage() {
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
   const [locks, setLocks] = useState({}); // email -> minutes left
+  const [limit, setLimit] = useState("");
+  const [savedLimit, setSavedLimit] = useState(null);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [dialog, setDialog] = useState(null); // {mode: 'create'|'edit'|'password', user}
@@ -140,6 +142,15 @@ export default function UsersPage() {
     api
       .get("/auth/locks")
       .then((r) => setLocks(r.data))
+      .catch(() => {});
+
+  const loadLimit = () =>
+    api
+      .get("/settings")
+      .then((r) => {
+        setLimit(String(r.data.po_approval_limit));
+        setSavedLimit(r.data.po_approval_limit);
+      })
       .catch(() => {});
 
   const load = async () => {
@@ -154,6 +165,7 @@ export default function UsersPage() {
       setError(errorText(e));
     }
     loadLocks();
+    loadLimit();
   };
 
   useEffect(() => {
@@ -161,6 +173,20 @@ export default function UsersPage() {
     const t = setInterval(loadLocks, 30000);
     return () => clearInterval(t);
   }, []);
+
+  const saveLimit = async () => {
+    try {
+      const r = await api.put("/settings", {
+        po_approval_limit: Number(limit),
+      });
+      setSavedLimit(r.data.po_approval_limit);
+      setInfo(
+        `PO approval limit set to Rs ${Number(r.data.po_approval_limit).toLocaleString("en-IN")}`,
+      );
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
 
   const unlock = async (u) => {
     try {
@@ -228,7 +254,7 @@ export default function UsersPage() {
     {
       field: "role_label",
       headerName: "Role",
-      width: 170,
+      width: 210,
       renderCell: (p) => (
         <Chip
           size="small"
@@ -241,7 +267,7 @@ export default function UsersPage() {
     {
       field: "is_active",
       headerName: "Status",
-      width: 120,
+      width: 110,
       renderCell: (p) => (
         <Chip
           size="small"
@@ -254,7 +280,7 @@ export default function UsersPage() {
     {
       field: "locked",
       headerName: "Lock",
-      width: 200,
+      width: 180,
       sortable: false,
       disableExport: true,
       renderCell: (p) =>
@@ -293,19 +319,19 @@ export default function UsersPage() {
     {
       field: "created_at",
       headerName: "Created",
-      width: 170,
+      width: 165,
       renderCell: (p) => dt(p.row.created_at),
     },
     {
       field: "last_login",
       headerName: "Last Login",
-      width: 170,
+      width: 165,
       renderCell: (p) => (p.row.last_login ? dt(p.row.last_login) : "Never"),
     },
     {
       field: "actions",
       headerName: "",
-      width: 110,
+      width: 100,
       sortable: false,
       disableExport: true,
       renderCell: (p) => (
@@ -351,6 +377,48 @@ export default function UsersPage() {
           {info}
         </Alert>
       )}
+
+      {/* Approval limit (two-level PO approval) */}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1.5,
+          flexWrap: "wrap",
+          px: 2,
+          py: 1.25,
+          border: `1px solid ${SANMAR.border}`,
+          borderRadius: 2,
+        }}
+      >
+        <Typography sx={{ fontWeight: 700 }}>PO approval limit</Typography>
+        <TextField
+          size="small"
+          type="number"
+          value={limit}
+          onChange={(e) => setLimit(e.target.value)}
+          sx={{ width: 170 }}
+          slotProps={{
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">₹</InputAdornment>
+              ),
+            },
+          }}
+        />
+        <Button
+          variant="outlined"
+          onClick={saveLimit}
+          disabled={limit === "" || Number(limit) === savedLimit}
+        >
+          Save
+        </Button>
+        <Typography variant="body2" color="text.secondary">
+          Up to this amount the Procurement Manager approves; above it,
+          Management approves as well.
+        </Typography>
+      </Box>
+
       <Box sx={{ height: 520 }}>
         <DataGrid
           rows={users}
@@ -402,7 +470,6 @@ export default function UsersPage() {
                 label="Role"
                 value={form.role || ""}
                 onChange={(e) => setForm({ ...form, role: e.target.value })}
-                helperText="More roles will be added after the role design is confirmed"
               >
                 {roles.map((r) => (
                   <MenuItem key={r.value} value={r.value}>

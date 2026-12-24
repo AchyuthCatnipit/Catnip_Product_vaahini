@@ -387,10 +387,13 @@ def match_quotes_to_rfqs(quotes):
 
 
 def save_quotes(matched, folder):
-    """Save each reply body as <RFQ>.txt for the AI step and for audit."""
+    """Save each MATCHED reply body as <RFQ>.txt for the AI step and for audit.
+    Replies for RFQs that are already confirmed/cancelled or from the wrong sender are not saved."""
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
     for q in matched:
+        if q.get("status") != "MATCHED":
+            continue
         text = (f"From: {q['from_name']} <{q['from_email']}>\n"
                 f"Subject: {q['subject']}\nReceived: {q['received']}\n\n{q['body']}\n")
         (out / f"{q['rfq']}.txt").write_text(text, encoding="utf-8")

@@ -176,7 +176,7 @@ export default function ApprovalsHistoryPage() {
               {
                 field: "decision",
                 headerName: "Decision",
-                width: 105,
+                width: 165,
                 renderCell: (p) => (
                   <Chip
                     size="small"
@@ -189,7 +189,7 @@ export default function ApprovalsHistoryPage() {
               {
                 field: "user",
                 headerName: "By",
-                width: 170,
+                width: 150,
                 renderCell: (p) => (
                   <Typography
                     sx={{
@@ -280,7 +280,7 @@ export default function ApprovalsHistoryPage() {
               {
                 field: "comment",
                 headerName: "Comment",
-                width: 180,
+                width: 140,
                 renderCell: (p) => (
                   <Typography sx={{ ...small, whiteSpace: "normal" }}>
                     {p.row.comment || "-"}

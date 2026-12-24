@@ -79,6 +79,25 @@ def _parse_json(text):
         raise ValueError(f"AI did not return JSON: {text[:200]}")
     return json.loads(text[start:end + 1])
 
+def quote_needs_extraction(quote_file):
+    """'extract' if this reply should be read by the AI now, otherwise the reason to skip it.
+    Skips RFQs that are no longer open and replies that were already read (saves AI tokens)."""
+    rfq = Path(quote_file).stem
+    odoo = _client()
+    po = odoo.search_read("purchase.order", [["name", "=", rfq]], ["id", "state"], limit=1)
+    if not po:
+        return "skip - RFQ not found"
+    if po[0]["state"] not in ("draft", "sent"):
+        return f"skip - RFQ already {po[0]['state']}"
+    done = odoo.search_read("mail.message",
+                            [["model", "=", "purchase.order"], ["res_id", "=", po[0]["id"]],
+                             "|", ["body", "ilike", "Quotation extracted by AI"],
+                             ["body", "ilike", "AI could not read the quotation"]],
+                            ["id"], limit=1)
+    if done:
+        return "skip - already read"
+    return "extract"
+
 
 def extract_quote(quote_file):
     """Read one saved reply (<RFQ>.txt), ask the AI for structured data, return the result."""
@@ -134,8 +153,18 @@ def extract_quote(quote_file):
 
 
 def update_rfq_from_quote(quote):
-    """Write quoted prices and expected delivery dates to the RFQ lines; add a summary note."""
+    """Write quoted prices and expected delivery dates to the RFQ lines; add a summary note.
+    If the AI found no prices at all, nothing is changed and a 'please check' note is posted instead."""
     odoo = _client()
+    priced = [l for l in quote["lines"] if l["effective_unit_price"] is not None]
+    if not priced:
+        body = ("<p><b>AI could not read the quotation</b></p>"
+                "<p>No prices were found in the vendor's reply - please check the email and enter the prices "
+                "manually, or ask the vendor to resend the quotation.</p>")
+        odoo.call("purchase.order", "message_post", [quote["po_id"]],
+                  body=body, message_type="comment", subtype_xmlid="mail.mt_note")
+        return 0
+
     updated = 0
     rows = []
     for l in quote["lines"]:
@@ -147,8 +176,12 @@ def update_rfq_from_quote(quote):
             odoo.write("purchase.order.line", [l["line_id"]], vals)
             updated += 1
         status = "in stock" if l["available"] else "OUT OF STOCK"
-        rows.append(f"{l['product']}: Rs {l['unit_price']} - {l['discount_percent']:g}% = "
-                    f"Rs {l['effective_unit_price']} | {l['delivery_days']} days | {status}")
+        days = f"{l['delivery_days']} days" if l["delivery_days"] else "delivery not stated"
+        price = f"Rs {l['unit_price']} - {l['discount_percent']:g}% = Rs {l['effective_unit_price']}" \
+            if l["effective_unit_price"] is not None else "price not found"
+        rows.append(f"{l['product']}: {price} | {days} | {status}")
+    if quote.get("missing_lines"):
+        rows.append("Not quoted: " + ", ".join(quote["missing_lines"]))
     body = "<p><b>Quotation extracted by AI</b></p><p>" + "<br/>".join(rows) + "</p>"
     odoo.call("purchase.order", "message_post", [quote["po_id"]],
               body=body, message_type="comment", subtype_xmlid="mail.mt_note")

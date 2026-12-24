@@ -27,6 +27,7 @@ class Notification(Base):
 
 # first match wins: (pattern in the bot's note, kind, level, title)
 RULES = [
+    (r"AI could not read the quotation", "ai_quote_failed", "error", "AI could not read the quotation - please check"),
     (r"Escalation", "escalation", "error", "Late delivery escalated to manager"),
     (r"Delivery reminder sent", "reminder", "warning", "Reminder sent to vendor"),
     (r"RFQ emailed", "rfq_sent", "info", "RFQ emailed to vendor"),

@@ -20,3 +20,5 @@ test_challan_*.pdf
 vaahini-po/input/processed/
 
 portal/frontend/dist/
+
+vaahini-po/input/quotes/
