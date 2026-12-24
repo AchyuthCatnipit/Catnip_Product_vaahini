@@ -137,7 +137,7 @@ def _d(iso):
 
 
 # ---------------------------------------------------------------- comparison
-def build_comparison(quotes_json, requests_xlsx):
+def build_comparison(quotes_json, requests_xlsx, origin=None):
     """One entry per product: each vendor's LATEST real quote side by side + a rule-based best choice."""
     odoo = _client()
     quotes = json.loads(Path(quotes_json).read_text(encoding="utf-8"))
@@ -145,7 +145,8 @@ def build_comparison(quotes_json, requests_xlsx):
     required = _required_by(requests_xlsx)
 
     # Newest RFQs first, so an older duplicate RFQ for the same vendor is skipped
-    rfqs = odoo.search_read("purchase.order", [["origin", "=like", "UC1 %"], ["state", "=", "sent"]],
+    domain = [["origin", "=", origin]] if origin else [["origin", "=like", "UC1 %"]]
+    rfqs = odoo.search_read("purchase.order", domain + [["state", "=", "sent"]],
                             ["id", "name", "partner_id"], order="id desc")
     products = {}
     for po in rfqs:

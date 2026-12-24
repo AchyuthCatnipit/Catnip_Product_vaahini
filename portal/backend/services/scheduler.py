@@ -58,7 +58,7 @@ def _save_state():
 
 def _uc1_sent_rfqs():
     return odoo().search_read("purchase.order", [["origin", "=like", "UC1 %"], ["state", "=", "sent"]],
-                              ["id", "name", "create_date"])
+                              ["id", "name", "create_date","origin"])
 
 
 def _with_note(ids, text):
@@ -121,22 +121,44 @@ def job_uc1_quotes():
     if received - extracted:
         _step("UC1 step 6: AI extracts quotations", robot("uc1_extract", "vaahini-po/uc1_extract_quotes.robot"))
         extracted = _with_note(ids, "Quotation extracted by AI")
+    failed = _with_note(ids, "AI could not read the quotation") - extracted
 
-    if not extracted:
-        raise Skip(f"Waiting for vendor quotations - 0/{len(ids)} received")
-    oldest = min(datetime.strptime(r["create_date"], "%Y-%m-%d %H:%M:%S") for r in sent)
-    overdue = datetime.utcnow() - oldest > timedelta(hours=QUOTE_WAIT_HOURS)
-    if len(extracted) < len(ids) and not overdue:
-        left = max(1, QUOTE_WAIT_HOURS - int((datetime.utcnow() - oldest).total_seconds() // 3600))
-        return f"Quotations {len(extracted)}/{len(ids)} in - comparing the received quotes in {left} h if the rest don't reply"
-    if sorted(extracted) == STATE.get("uc1_compared"):
-        raise Skip("These quotations were already compared - waiting for new ones")
-
-    _step("UC1 step 7: CrewAI comparison -> wait for approval", [PY, "vaahini-po/uc1_approval_flow.py", "start"])
-    STATE["uc1_compared"] = sorted(extracted)
-    approvals.invalidate()
-    return f"{len(extracted)}/{len(ids)} quotations compared by AI - approval sent to the portal"
-
+    # Each purchase request batch is compared on its own, so an old unanswered RFQ never blocks a new request
+    batches = {}
+    for r in sent:
+        batches.setdefault(r["origin"], []).append(r)
+    compared = STATE.get("uc1_compared")
+    if not isinstance(compared, dict):
+        compared = {}
+    now = datetime.utcnow()
+    waiting = []
+    for origin in sorted(batches, key=lambda o: min(r["create_date"] for r in batches[o])):
+        rfqs = batches[origin]
+        b_ids = {r["id"] for r in rfqs}
+        got, bad = b_ids & extracted, b_ids & failed
+        oldest = min(datetime.strptime(r["create_date"], "%Y-%m-%d %H:%M:%S") for r in rfqs)
+        overdue = now - oldest > timedelta(hours=QUOTE_WAIT_HOURS)
+        label = origin.replace("UC1 ", "")
+        if not got:
+            extra = f", {len(bad)} could not be read - check the RFQ notes" if bad else ""
+            waiting.append(f"{label}: {len(b_ids & received)}/{len(b_ids)} replies, 0 read by AI{extra}")
+            continue
+        if len(got | bad) < len(b_ids) and not overdue:
+            left = max(1, QUOTE_WAIT_HOURS - int((now - oldest).total_seconds() // 3600))
+            waiting.append(f"{label}: {len(got)}/{len(b_ids)} quotes in, comparing in {left} h if the rest don't reply")
+            continue
+        if compared.get(origin) == sorted(got):
+            continue
+        _step(f"UC1 step 7: CrewAI comparison for {label} -> wait for approval",
+              [PY, "vaahini-po/uc1_approval_flow.py", "start", "--origin", origin])
+        compared[origin] = sorted(got)
+        STATE["uc1_compared"] = compared
+        _save_state()
+        approvals.invalidate()
+        return f"{label}: {len(got)}/{len(b_ids)} quotations compared by AI - approval sent to the portal"
+    if waiting:
+        raise Skip("Waiting for vendor quotations - " + "; ".join(waiting))
+    raise Skip("These quotations were already compared - waiting for new ones")
 
 def job_uc2_challans():
     if approvals.is_pending("uc2"):

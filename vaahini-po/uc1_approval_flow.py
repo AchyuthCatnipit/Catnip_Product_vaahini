@@ -45,6 +45,7 @@ class FlowState(TypedDict, total=False):
     decided_at: str
     confirmation: list
     status: str
+    origin: str
 
 
 def _post_note(rfq_names, body):
@@ -60,7 +61,7 @@ def _all_rfqs(state):
 
 # ---------------------------------------------------------------- nodes
 def compare(state):
-    comparison = cq.build_comparison(str(QUOTES), str(REQUESTS))
+    comparison = cq.build_comparison(str(QUOTES), str(REQUESTS), state.get("origin") or None)
     crew = cq.run_supplier_comparison_crew(comparison)
     checked = cq.check_recommendations(comparison, crew)
     report = cq.save_comparison(comparison, crew, checked, str(OUT))
@@ -176,6 +177,7 @@ def main():
     parser.add_argument("command", choices=["start", "status", "approve", "reject", "confirm"])
     parser.add_argument("--by", default="Procurement Manager")
     parser.add_argument("--comment", default="")
+    parser.add_argument("--origin", default="")
     args = parser.parse_args()
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -187,7 +189,7 @@ def main():
         THREAD_FILE.write_text(thread, encoding="utf-8")
         cfg = {"configurable": {"thread_id": thread}}
         print(f"Starting workflow {thread} ... (CrewAI comparison takes about a minute)")
-        app.invoke({"status": "started"}, cfg)
+        app.invoke({"status": "started", "origin": args.origin}, cfg)
         print("\nSupplier selection:")
         _show_selection(app.get_state(cfg).values)
         print("\nPAUSED - waiting for Procurement Manager approval.")
