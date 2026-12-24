@@ -189,9 +189,19 @@ def update_rfq_from_quote(quote):
 
 
 def save_extracted_quotes(quotes, path):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(quotes, indent=2), encoding="utf-8")
-    return str(path)
+    """Add this run's quotes to the file the comparison reads (keeps quotes read in earlier runs;
+    a newer quote for the same RFQ replaces the older one)."""
+    p = Path(path)
+    try:
+        existing = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        existing = []
+    by_rfq = {q.get("rfq"): q for q in existing if isinstance(q, dict)}
+    for q in quotes:
+        by_rfq[q["rfq"]] = q
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(list(by_rfq.values()), indent=2), encoding="utf-8")
+    return str(p)
 
 
 def check_sample_answers(quotes):

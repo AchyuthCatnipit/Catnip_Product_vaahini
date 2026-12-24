@@ -13,6 +13,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from ..config import ROOT
 from . import approvals, lowstock, notifications
 from .odoo_data import odoo
+from .backup import backup_portal_db
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -215,6 +216,9 @@ TRIGGERS = {
                     "schedule": "Daily 18:00 + after every goods receipt",
                     "what": "Compare stock with minimum levels, draft replenishment RFQs -> low-stock pop-up.",
                     "trigger": CronTrigger(hour=18, minute=0, timezone=TZ), "fn": job_stock_check},
+    "portal_backup": {"name": "System · Portal backup", "use_case": "System", "schedule": "Daily 01:30",
+                      "what": "Safe copy of the portal database (users, roles, settings, notifications, audit log). Keeps the last 14.",
+                      "trigger": CronTrigger(hour=1, minute=30), "fn": backup_portal_db},
 }
 
 _running = {tid: threading.Lock() for tid in TRIGGERS}

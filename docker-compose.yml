@@ -34,8 +34,14 @@ services:
     ports:
       - "8025:8025" # web page to view emails
       - "1025:1025" # SMTP: where emails are sent
+    environment:
+      MP_DATABASE: /data/mailpit.db   # keep emails on disk - they survive restarts
+      MP_MAX_MESSAGES: 5000           # oldest emails are removed after 5,000
+    volumes:
+      - mailpit-data:/data
     restart: unless-stopped
 
 volumes:
   odoo-db-data:
   odoo-web-data:
+  mailpit-data:

@@ -47,6 +47,7 @@ import ApprovalCenter from "./ApprovalCenter";
 import NotificationBell from "./NotificationBell";
 import HelpCenter from "./HelpCenter";
 import IdleTimer from "./IdleTimer";
+import ErrorBoundary from "./ErrorBoundary";
 
 const FULL = 240;
 const MINI = 72;
@@ -435,6 +436,7 @@ export default function Layout() {
   const [compact, setCompact] = useState(readCompact);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, logout } = useAuth();
+  const { pathname } = useLocation();
   const width = compact ? MINI : FULL;
   const today = new Date().toLocaleDateString("en-GB", {
     weekday: "long",
@@ -552,7 +554,9 @@ export default function Layout() {
         }}
       >
         <Toolbar sx={{ minHeight: HEADER }} />
-        <Outlet />
+        <ErrorBoundary key={pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </Box>
     </Box>
   );
