@@ -23,6 +23,16 @@ with engine.begin() as _conn:
         _conn.execute(text("ALTER TABLE users ADD COLUMN avatar VARCHAR(64) DEFAULT ''"))
 
 app = FastAPI(title="VAAHINI Portal API", version="0.1.0")
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 for r in (auth, dashboard, purchase, inventory, activity):

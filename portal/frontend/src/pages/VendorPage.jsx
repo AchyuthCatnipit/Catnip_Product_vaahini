@@ -8,7 +8,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from '../components/AppGrid';
 import api, { errorText } from "../api";
 import PageHeader from "../components/PageHeader";
 import DetailActions from "../components/DetailActions";

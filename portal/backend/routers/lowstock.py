@@ -4,7 +4,10 @@ from pydantic import BaseModel
 from ..security import get_current_user
 from ..services import lowstock as svc
 
-router = APIRouter(prefix="/api/lowstock", tags=["lowstock"])
+from fastapi import Depends
+from ..permissions import allow
+
+router = APIRouter(prefix="/api/lowstock", tags=["lowstock"], dependencies=[Depends(allow("approve.lowstock"))])
 
 
 class Order(BaseModel):

@@ -52,6 +52,22 @@ def _plain(text):
     text = html.unescape(re.sub(r"<[^>]+>", "", text))
     return "\n".join(x.strip() for x in text.splitlines() if x.strip())
 
+_ACTIVITY = re.compile(
+    r"Dear\s+(?P<who>.+?)\s*,.*?Document:\s*\"?(?P<doc>[^\"]+?)\"?\s*\(.*?Summary:\s*(?P<summary>.+?)\s*Deadline:\s*(?P<due>\d{1,2}/\d{1,2}/\d{4})",
+    re.S)
+
+
+def _tidy(text):
+    """Odoo's 'Dear X, VAAHINI has just assigned you the following activity...' -> one clear line."""
+    m = _ACTIVITY.search(text or "")
+    if not m:
+        return text
+    summary = re.sub(r"^\s*Escalation:\s*", "", m["summary"]).strip()
+    try:
+        due = datetime.strptime(m["due"], "%m/%d/%Y").strftime("%d %b %Y")
+    except ValueError:
+        due = m["due"]
+    return f"{summary} - assigned to {m['who'].strip()} (due {due})"
 
 def sync():
     """Turn new bot actions from the ERP into notifications. Runs every minute."""
@@ -97,7 +113,7 @@ def latest(limit=60):
         unread = s.scalar(select(func.count(Notification.id)).where(Notification.read.is_(False)))
         return {"unread": unread, "items": [{
             "id": n.id, "at": n.at.isoformat() + "Z", "kind": n.kind, "level": n.level, "title": n.title,
-            "message": n.message, "documents": n.documents, "read": n.read} for n in rows]}
+            "message": _tidy(n.message), "documents": n.documents, "read": n.read} for n in rows]}
 
 
 def mark_read(nid=None):
@@ -107,3 +123,82 @@ def mark_read(nid=None):
             q = q.where(Notification.id == nid)
         s.execute(q)
         s.commit()
+
+# ---------------------------------------------------------------- per-user, per-role view
+from sqlalchemy import Column as _Col, Integer as _Int, UniqueConstraint as _UQ  # noqa: E402
+
+from ..permissions import can  # noqa: E402
+
+
+class NotificationRead(Base):
+    """Who has read which notification (each user has their own unread count)."""
+    __tablename__ = "notification_reads"
+    id = _Col(_Int, primary_key=True)
+    user_id = _Col(_Int, index=True, nullable=False)
+    notification_id = _Col(_Int, index=True, nullable=False)
+    __table_args__ = (_UQ("user_id", "notification_id"),)
+
+
+KIND_PERM = {
+    "rfq_sent": "notify.purchase", "quote": "notify.purchase", "ai_quote": "notify.purchase",
+    "ai_quote_failed": "notify.purchase", "cancel": "notify.purchase", "reminder": "notify.purchase",
+    "escalation": "notify.purchase", "task_done": "notify.purchase",
+    "approval": "notify.approval", "approved": "notify.approval", "rejected": "notify.approval",
+    "po": "notify.po",
+    "challan": "notify.warehouse", "receipt": "notify.warehouse",
+    "low_stock": "notify.stock", "reorder": "notify.stock", "reorder_replaced": "notify.stock",
+}
+KIND_BY_TITLE = {r[3]: r[1] for r in RULES}
+_reads_ready = False
+
+
+def _session():
+    from ..db import SessionLocal, engine
+    global _reads_ready
+    if not _reads_ready:
+        NotificationRead.__table__.create(bind=engine, checkfirst=True)
+        _reads_ready = True
+    return SessionLocal()
+
+
+def _display(item):
+    """Correct the title of older notifications and flag failed AI readings."""
+    msg = item.get("message") or ""
+    kind = item.get("kind") or KIND_BY_TITLE.get(item.get("title"), "")
+    if re.search(r"To-Do done", msg, re.I):
+        item.update(title="Task completed", level="success")
+        kind = "task_done"
+    elif kind == "ai_quote" and re.search(r"Rs None|None days", msg):
+        item.update(title="AI could not read the quotation - please check", level="error")
+        kind = "ai_quote_failed"
+    item["kind"] = kind
+    return item
+
+
+def _visible(user, limit=400):
+    items = [_display(dict(x)) for x in latest(limit=limit)["items"]]
+    return [x for x in items if can(user, KIND_PERM.get(x["kind"], "admin"))]
+
+
+def for_user(user, limit=60):
+    items = _visible(user)
+    with _session() as db:
+        read = {r[0] for r in db.query(NotificationRead.notification_id).filter(NotificationRead.user_id == user.id)}
+    for x in items:
+        x["read"] = x["id"] in read
+    return {"unread": sum(1 for x in items if not x["read"]), "items": items[:limit]}
+
+
+def mark_read_for(user, nid):
+    with _session() as db:
+        if not db.query(NotificationRead).filter_by(user_id=user.id, notification_id=nid).first():
+            db.add(NotificationRead(user_id=user.id, notification_id=nid))
+            db.commit()
+
+
+def mark_all_for(user):
+    ids = [x["id"] for x in _visible(user)]
+    with _session() as db:
+        done = {r[0] for r in db.query(NotificationRead.notification_id).filter(NotificationRead.user_id == user.id)}
+        db.add_all([NotificationRead(user_id=user.id, notification_id=i) for i in ids if i not in done])
+        db.commit()

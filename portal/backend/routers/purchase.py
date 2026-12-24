@@ -1,10 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException
 
+from portal.backend.permissions import allow
+
 from ..security import require_role
 from ..services import odoo_data
+from fastapi import Depends
+from ..permissions import allow
 
 router = APIRouter(prefix="/api/purchase", tags=["purchase"],
-                   dependencies=[Depends(require_role("super_admin"))])
+                   dependencies=[Depends(allow("purchase.view"))])
 
 
 @router.get("/orders")

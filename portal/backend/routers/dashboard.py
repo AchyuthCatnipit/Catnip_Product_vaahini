@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..security import require_role
 from ..services import local_data, odoo_data
+from ..permissions import allow
+from fastapi import APIRouter, Depends
 
-router = APIRouter(prefix="/api/dashboard", tags=["dashboard"],
-                   dependencies=[Depends(require_role("super_admin"))])
+router = APIRouter(prefix="/api/dashboard", tags=["dashboard"], dependencies=[Depends(allow("dashboard.view"))])
 
 
 @router.get("")

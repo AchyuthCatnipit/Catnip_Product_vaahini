@@ -30,6 +30,8 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import { inr, num } from "../utils/format";
+import { useAuth } from "../auth/AuthContext";
+import { can } from "../auth/permissions";
 
 const LINE_COLOR = {
   OK: "success",
@@ -479,12 +481,13 @@ export default function ApprovalCenter() {
 
   const load = async (refresh = false) => {
     const params = refresh ? { refresh: true } : {};
+    const { user } = useAuth();
     const [a, l] = await Promise.allSettled([
       api.get("/approvals", { params }),
-      api.get("/lowstock/alerts", { params }),
+      can(user, "approve.lowstock") ? api.get("/lowstock/alerts", { params }) : Promise.resolve({ data: [] }),
     ]);
     const pending =
-      a.status === "fulfilled" ? a.value.data.filter((x) => x.pending) : [];
+      a.status === "fulfilled" ? a.value.data.filter((x) => x.pending && can(user, `approve.${x.key}`)) : [];
     const alerts = l.status === "fulfilled" ? l.value.data : [];
     setItems(pending);
     setLow(alerts);

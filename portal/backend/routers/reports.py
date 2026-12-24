@@ -12,7 +12,10 @@ from ..config import ROOT
 from ..security import get_current_user
 from ..services.odoo_data import odoo
 
-router = APIRouter(prefix="/api/reports", tags=["reports"])
+from fastapi import Depends
+from ..permissions import allow
+
+router = APIRouter(prefix="/api/reports", tags=["reports"], dependencies=[Depends(allow("reports.view"))])
 FMT = "%Y-%m-%d %H:%M:%S"
 IST = timedelta(hours=5, minutes=30)
 REQ_RE = re.compile(r"PR-[\w-]+")
@@ -162,7 +165,7 @@ def build(date_from=None, date_to=None):
         "requests_submitted": sum(b.get("submitted", 0) for b in req_batches), "request_batches": len(req_batches),
         "rfqs_created": rfqs, "quotes_read_by_ai": quotes_read, "pos_confirmed": len(pos),
         "challans_uploaded": len(uploads), "receipts_done": len(picks),
-        "bot_runs_done": sum(1 for r in runs if r.get("result") == "done"),
+        "bot_runs_done": sum(1 for r in runs if r.get("result") in ("ok", "done")),
         "bot_runs_failed": sum(1 for r in runs if r.get("result") == "failed"),
         "avg_hours_rfq_to_po": round(sum(hours) / len(hours), 1) if hours else None,
     }

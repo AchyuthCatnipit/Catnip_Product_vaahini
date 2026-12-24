@@ -18,7 +18,7 @@ import PauseIcon from "@mui/icons-material/Pause";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import InfoIcon from "@mui/icons-material/Info";
 import ErrorIcon from "@mui/icons-material/Error";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from '../components/AppGrid';
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import { SectionCard } from "../components/Section";

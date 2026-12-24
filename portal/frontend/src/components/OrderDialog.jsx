@@ -18,7 +18,7 @@ import {
 import CloseIcon from "@mui/icons-material/Close";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from './AppGrid';
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import { PickStatus, PoStatus, ReceiptStatus, billingLabel } from "./Chips";

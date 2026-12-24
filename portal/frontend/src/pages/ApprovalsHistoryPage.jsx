@@ -10,7 +10,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from "../components/AppGrid";
 import api, { errorText } from "../api";
 import PageHeader from "../components/PageHeader";
 import { SectionCard, StatTile } from "../components/Section";
@@ -29,6 +29,7 @@ const decisionColor = (d) =>
     : d.startsWith("Rejected")
       ? "error"
       : "default";
+const small = { fontSize: "0.85rem", lineHeight: 1.4 };
 
 export default function ApprovalsHistoryPage() {
   const navigate = useNavigate();
@@ -63,6 +64,9 @@ export default function ApprovalsHistoryPage() {
     [rows, type, decision],
   );
   const decided = rows.filter((r) => r.flow !== "task");
+  const rejected = decided.filter((r) =>
+    r.decision.startsWith("Rejected"),
+  ).length;
   const approvedAmount = rows
     .filter((r) => r.flow === "uc1" && r.decision === "Approved")
     .reduce((s, r) => s + (r.amount || 0), 0);
@@ -79,8 +83,8 @@ export default function ApprovalsHistoryPage() {
       <Box
         sx={{
           display: "grid",
-          gap: 2,
-          gridTemplateColumns: { xs: "repeat(2, 1fr)", md: "repeat(4, 1fr)" },
+          gap: 1.5,
+          gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
         }}
       >
         <StatTile label="Decisions" value={num(decided.length)} />
@@ -91,69 +95,80 @@ export default function ApprovalsHistoryPage() {
         />
         <StatTile
           label="Rejected"
-          value={num(
-            decided.filter((r) => r.decision.startsWith("Rejected")).length,
-          )}
-          tone={
-            decided.some((r) => r.decision.startsWith("Rejected"))
-              ? "danger"
-              : undefined
-          }
+          value={num(rejected)}
+          tone={rejected ? "danger" : undefined}
         />
-        <StatTile label="PO Value Approved" value={inrShort(approvedAmount)} />
+        <StatTile
+          label="Tasks Done"
+          value={num(rows.length - decided.length)}
+        />
+        <StatTile
+          label="PO Value Approved"
+          value={inrShort(approvedAmount)}
+          hint="incl. GST"
+        />
       </Box>
 
-      <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          color="primary"
-          value={type}
-          onChange={(_, v) => v && setType(v)}
-        >
-          {Object.entries(TYPES).map(([k, v]) => (
-            <ToggleButton key={k} value={k}>
-              {v}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          color="primary"
-          value={decision}
-          onChange={(_, v) => v && setDecision(v)}
-        >
-          {Object.entries(DECISIONS).map(([k, v]) => (
-            <ToggleButton key={k} value={k}>
-              {v}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-      </Box>
-
-      <SectionCard title="History">
-        <Box sx={{ height: 640 }}>
+      <SectionCard
+        title="History"
+        action={
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              color="primary"
+              value={type}
+              onChange={(_, v) => v && setType(v)}
+            >
+              {Object.entries(TYPES).map(([k, v]) => (
+                <ToggleButton key={k} value={k} sx={{ py: 0.25 }}>
+                  {v}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              color="primary"
+              value={decision}
+              onChange={(_, v) => v && setDecision(v)}
+            >
+              {Object.entries(DECISIONS).map(([k, v]) => (
+                <ToggleButton key={k} value={k} sx={{ py: 0.25 }}>
+                  {v}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          </Stack>
+        }
+      >
+        <Box sx={{ height: "calc(100vh - 360px)", minHeight: 420 }}>
           <DataGrid
             rows={shown}
             loading={loading}
             density="compact"
             disableRowSelectionOnClick
             getRowHeight={() => "auto"}
+            columnHeaderHeight={40}
             initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
             pageSizeOptions={[25, 50, 100]}
-            sx={{ "& .MuiDataGrid-cell": { py: 1 } }}
+            sx={{
+              border: 0,
+              "& .MuiDataGrid-cell": { py: 0.75, alignItems: "flex-start" },
+            }}
             columns={[
               {
                 field: "at",
                 headerName: "When",
-                width: 165,
-                renderCell: (p) => dt(p.row.at),
+                width: 150,
+                renderCell: (p) => (
+                  <Typography sx={small}>{dt(p.row.at)}</Typography>
+                ),
               },
               {
                 field: "type",
                 headerName: "Type",
-                width: 140,
+                width: 125,
                 renderCell: (p) => (
                   <Chip size="small" variant="outlined" label={p.row.type} />
                 ),
@@ -161,82 +176,113 @@ export default function ApprovalsHistoryPage() {
               {
                 field: "decision",
                 headerName: "Decision",
-                width: 120,
+                width: 105,
                 renderCell: (p) => (
                   <Chip
                     size="small"
-                    color={decisionColor(p.row.decision)}
                     variant="outlined"
+                    color={decisionColor(p.row.decision)}
                     label={p.row.decision}
                   />
                 ),
               },
-              { field: "user", headerName: "By", width: 200 },
+              {
+                field: "user",
+                headerName: "By",
+                width: 170,
+                renderCell: (p) => (
+                  <Typography
+                    sx={{
+                      ...small,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                    title={p.row.user}
+                  >
+                    {p.row.user}
+                  </Typography>
+                ),
+              },
               {
                 field: "items",
                 headerName: "What was decided",
                 flex: 1,
-                minWidth: 340,
+                minWidth: 300,
                 sortable: false,
                 valueGetter: (v) => (v || []).join(" | "),
                 renderCell: (p) => (
-                  <Stack spacing={0.5} sx={{ py: 0.5 }}>
-                    {p.row.items.length === 0 && (
-                      <Typography variant="body2" color="text.secondary">
+                  <Box sx={{ width: "100%" }}>
+                    {p.row.items.length === 0 ? (
+                      <Typography sx={small} color="text.secondary">
                         -
                       </Typography>
+                    ) : (
+                      p.row.items.map((t, i) => (
+                        <Typography
+                          key={i}
+                          sx={{ ...small, whiteSpace: "normal" }}
+                        >
+                          {t}
+                        </Typography>
+                      ))
                     )}
-                    {p.row.items.map((t, i) => (
-                      <Typography
-                        key={i}
-                        variant="body2"
-                        sx={{ whiteSpace: "normal" }}
-                      >
-                        {t}
-                      </Typography>
-                    ))}
-                    {p.row.po_links.length > 0 && (
-                      <Stack
-                        direction="row"
-                        sx={{ flexWrap: "wrap", gap: 0.5 }}
+                    {(p.row.po_links.length > 0 || p.row.source === "erp") && (
+                      <Box
+                        sx={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: 0.5,
+                          mt: 0.5,
+                        }}
                       >
                         {p.row.po_links.map((po) => (
                           <Chip
                             key={po.name}
                             size="small"
-                            clickable={!!po.id}
-                            label={po.name}
-                            color="primary"
                             variant="outlined"
+                            color="primary"
+                            label={po.name}
+                            clickable={!!po.id}
                             onClick={() =>
                               po.id && navigate(`/purchase/order/${po.id}`)
                             }
+                            sx={{ height: 20, fontSize: "0.75rem" }}
                           />
                         ))}
                         {p.row.source === "erp" && (
                           <Tooltip title="Recorded before snapshots existed - details taken from the ERP at the time of the decision">
-                            <Chip size="small" label="from ERP" />
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ ml: 0.5 }}
+                            >
+                              from ERP
+                            </Typography>
                           </Tooltip>
                         )}
-                      </Stack>
+                      </Box>
                     )}
-                  </Stack>
+                  </Box>
                 ),
               },
               {
                 field: "amount",
                 headerName: "Amount",
-                width: 130,
+                width: 115,
                 type: "number",
-                renderCell: (p) =>
-                  p.row.amount != null ? inr(p.row.amount) : "-",
+                renderCell: (p) => (
+                  <Typography sx={small}>
+                    {p.row.amount != null ? inr(p.row.amount) : "-"}
+                  </Typography>
+                ),
               },
               {
                 field: "comment",
                 headerName: "Comment",
-                width: 220,
+                width: 180,
                 renderCell: (p) => (
-                  <Typography variant="body2" sx={{ whiteSpace: "normal" }}>
+                  <Typography sx={{ ...small, whiteSpace: "normal" }}>
                     {p.row.comment || "-"}
                   </Typography>
                 ),

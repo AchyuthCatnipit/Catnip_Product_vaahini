@@ -21,26 +21,27 @@ import {
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import EditIcon from "@mui/icons-material/Edit";
 import KeyIcon from "@mui/icons-material/Key";
+import LockOpenIcon from "@mui/icons-material/LockOpen";
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import AutorenewIcon from "@mui/icons-material/Autorenew";
 import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from "../components/AppGrid";
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import { useAuth } from "../auth/AuthContext";
 import { dt } from "../utils/format";
 import PageHeader from "../components/PageHeader";
 
-const RULES = [
+export const RULES = [
   [/.{10,}/, "At least 10 characters"],
   [/[A-Z]/, "An uppercase letter"],
   [/[a-z]/, "A lowercase letter"],
   [/\d/, "A number"],
   [/[^A-Za-z0-9]/, "A symbol (e.g. ! @ # $)"],
 ];
-const strong = (p) => RULES.every(([re]) => re.test(p));
+export const strong = (p) => RULES.every(([re]) => re.test(p));
 
 const generate = () => {
   const sets = [
@@ -60,7 +61,7 @@ const generate = () => {
   return chars.join("");
 };
 
-function PasswordField({ value, onChange, label = "Password" }) {
+export function PasswordField({ value, onChange, label = "Password" }) {
   const [show, setShow] = useState(false);
   return (
     <Box>
@@ -94,14 +95,14 @@ function PasswordField({ value, onChange, label = "Password" }) {
         }}
       />
       <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.5, mt: 1 }}>
-        {RULES.map(([re, label]) => {
+        {RULES.map(([re, text]) => {
           const ok = re.test(value);
           return (
             <Chip
-              key={label}
+              key={text}
               size="small"
               icon={ok ? <CheckIcon /> : <CloseIcon />}
-              label={label}
+              label={text}
               color={ok ? "success" : "default"}
               variant={ok ? "filled" : "outlined"}
             />
@@ -118,20 +119,28 @@ function PasswordField({ value, onChange, label = "Password" }) {
   );
 }
 
-const paper = {
-  sx: { border: `1px solid ${SANMAR.green}`, bgcolor: "background.default" },
+const paperSx = {
+  border: `1px solid ${SANMAR.green}`,
+  bgcolor: "background.default",
 };
 
 export default function UsersPage() {
   const { user: me } = useAuth();
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
+  const [locks, setLocks] = useState({}); // email -> minutes left
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [dialog, setDialog] = useState(null); // {mode: 'create'|'edit'|'password', user}
   const [form, setForm] = useState({});
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
+
+  const loadLocks = () =>
+    api
+      .get("/auth/locks")
+      .then((r) => setLocks(r.data))
+      .catch(() => {});
 
   const load = async () => {
     try {
@@ -144,16 +153,30 @@ export default function UsersPage() {
     } catch (e) {
       setError(errorText(e));
     }
+    loadLocks();
   };
+
   useEffect(() => {
     load();
+    const t = setInterval(loadLocks, 30000);
+    return () => clearInterval(t);
   }, []);
+
+  const unlock = async (u) => {
+    try {
+      await api.post(`/auth/unlock/${u.id}`);
+      setInfo(`${u.email} unlocked - they can log in again`);
+      loadLocks();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
 
   const open = (mode, user = null) => {
     setFormError("");
     setForm(
       mode === "create"
-        ? { full_name: "", email: "", role: "super_admin", password: "" }
+        ? { full_name: "", email: "", role: "purchase_executive", password: "" }
         : mode === "edit"
           ? {
               full_name: user.full_name,
@@ -229,6 +252,45 @@ export default function UsersPage() {
       ),
     },
     {
+      field: "locked",
+      headerName: "Lock",
+      width: 200,
+      sortable: false,
+      disableExport: true,
+      renderCell: (p) =>
+        locks[p.row.email] ? (
+          <Box
+            sx={{
+              display: "flex",
+              gap: 1,
+              alignItems: "center",
+              height: "100%",
+            }}
+          >
+            <Chip
+              size="small"
+              color="error"
+              variant="outlined"
+              label={`Locked ${locks[p.row.email]} min`}
+            />
+            <Tooltip title="Unlock now">
+              <IconButton
+                size="small"
+                color="primary"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  unlock(p.row);
+                }}
+              >
+                <LockOpenIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </Box>
+        ) : (
+          "-"
+        ),
+    },
+    {
       field: "created_at",
       headerName: "Created",
       width: 170,
@@ -269,20 +331,6 @@ export default function UsersPage() {
         title="Users"
         subtitle="Who can log in to the VAAHINI portal"
         onRefresh={load}
-        action={
-          <Button
-            variant="contained"
-            startIcon={<PersonAddIcon />}
-            onClick={() => open("create")}
-          >
-            Create user
-          </Button>
-        }
-      />
-      <PageHeader
-        title="Users"
-        subtitle="Who can log in to the VAAHINI portal"
-        onRefresh={load}
         actions={
           <Button
             variant="contained"
@@ -307,6 +355,7 @@ export default function UsersPage() {
         <DataGrid
           rows={users}
           columns={columns}
+          showToolbar={false}
           disableRowSelectionOnClick
           getRowClassName={(p) => (p.row.is_active ? "" : "off")}
           sx={{ "& .off": { opacity: 0.55 } }}
@@ -318,7 +367,7 @@ export default function UsersPage() {
         onClose={() => !busy && setDialog(null)}
         fullWidth
         maxWidth="sm"
-        PaperProps={paper}
+        slotProps={{ paper: { sx: paperSx } }}
       >
         <DialogTitle>
           {dialog?.mode === "create"

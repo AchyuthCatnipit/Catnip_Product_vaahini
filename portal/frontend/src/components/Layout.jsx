@@ -35,30 +35,72 @@ import PersonIcon from "@mui/icons-material/Person";
 import LockResetIcon from "@mui/icons-material/LockReset";
 import LogoutIcon from "@mui/icons-material/Logout";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import AssessmentIcon from "@mui/icons-material/Assessment";
+import TaskAltIcon from "@mui/icons-material/TaskAlt";
+import AddShoppingCartIcon from "@mui/icons-material/AddShoppingCart";
 import { useAuth } from "../auth/AuthContext";
+import { can } from "../auth/permissions";
 import { SANMAR } from "../theme";
 import api from "../api";
 import Logo from "./Logo";
 import ApprovalCenter from "./ApprovalCenter";
 import NotificationBell from "./NotificationBell";
-import AssessmentIcon from '@mui/icons-material/Assessment'
-import TaskAltIcon from '@mui/icons-material/TaskAlt'
+import HelpCenter from "./HelpCenter";
+import IdleTimer from "./IdleTimer";
 
 const FULL = 240;
 const MINI = 72;
 const HEADER = 88;
 
-// roles: which roles see the item (empty = everyone). Super Admin always sees everything.
+// perm: permission needed to see the item (none = everyone). Super Admin sees everything.
+// hideIf: hide the item when the user ALSO has this permission (e.g. New Request is a button on the Purchase page)
 const SECTIONS = [
   {
     title: "Operations",
     items: [
-      { to: "/dashboard", label: "Dashboard", icon: <DashboardIcon /> },
-      { to: "/purchase", label: "Purchase", icon: <ShoppingCartIcon /> },
-      { to: "/inventory", label: "Inventory", icon: <InventoryIcon /> },
-      { to: "/activity", label: "Activity", icon: <TimelineIcon /> },
-      { to: "/reports", label: "Reports", icon: <AssessmentIcon /> },
-      { to: "/approvals-history", label: "Approvals History", icon: <TaskAltIcon /> }
+      {
+        to: "/dashboard",
+        label: "Dashboard",
+        icon: <DashboardIcon />,
+        perm: "dashboard.view",
+      },
+      {
+        to: "/purchase/new-request",
+        label: "New Request",
+        icon: <AddShoppingCartIcon />,
+        perm: "requests.create",
+        hideIf: "purchase.view",
+      },
+      {
+        to: "/purchase",
+        label: "Purchase",
+        icon: <ShoppingCartIcon />,
+        perm: "purchase.view",
+      },
+      {
+        to: "/inventory",
+        label: "Inventory",
+        icon: <InventoryIcon />,
+        perm: "inventory.view",
+      },
+      {
+        to: "/activity",
+        label: "Activity",
+        icon: <TimelineIcon />,
+        perm: "activity.view",
+      },
+      {
+        to: "/reports",
+        label: "Reports",
+        icon: <AssessmentIcon />,
+        perm: "reports.view",
+      },
+      {
+        to: "/approvals-history",
+        label: "Approvals History",
+        icon: <TaskAltIcon />,
+        perm: "approvals.history",
+      },
     ],
   },
   {
@@ -68,24 +110,19 @@ const SECTIONS = [
         to: "/triggers",
         label: "Triggers",
         icon: <ScheduleIcon />,
-        roles: ["super_admin"],
+        perm: "admin",
       },
     ],
   },
   {
     title: "Admin",
     items: [
-      {
-        to: "/users",
-        label: "Users",
-        icon: <PeopleIcon />,
-        roles: ["super_admin"],
-      },
+      { to: "/users", label: "Users", icon: <PeopleIcon />, perm: "admin" },
       {
         to: "/audit",
         label: "Audit Log",
         icon: <HistoryIcon />,
-        roles: ["super_admin"],
+        perm: "admin",
       },
     ],
   },
@@ -96,7 +133,8 @@ const ROLE_LABELS = {
   procurement_manager: "Procurement Manager",
   purchase_executive: "Purchase Executive",
   warehouse_supervisor: "Warehouse Supervisor",
-  viewer: "Viewer",
+  requester: "Requester",
+  management: "Management / Finance",
 };
 
 const initials = (name = "") =>
@@ -107,8 +145,8 @@ const initials = (name = "") =>
     .map((w) => w[0].toUpperCase())
     .join("") || "?";
 
-const canSee = (item, role) =>
-  !item.roles || role === "super_admin" || item.roles.includes(role);
+const canSee = (item, user) =>
+  can(user, item.perm) && !(item.hideIf && can(user, item.hideIf));
 
 function readCompact() {
   try {
@@ -143,7 +181,7 @@ function UserMenu({ user, onLogout }) {
   }, []);
 
   const u = me || user || {};
-  const role = u.role_label || ROLE_LABELS[u.role] || "Super Admin";
+  const role = u.role_label || ROLE_LABELS[u.role] || "";
   const go = (path) => {
     setAnchor(null);
     navigate(path);
@@ -223,7 +261,7 @@ function UserMenu({ user, onLogout }) {
         >
           {avatar(52)}
           <Box sx={{ minWidth: 0 }}>
-            <Typography fontWeight={700} noWrap>
+            <Typography sx={{ fontWeight: 700 }} noWrap>
               {u.full_name}
             </Typography>
             <Typography variant="body2" color="text.secondary" noWrap>
@@ -269,8 +307,16 @@ function UserMenu({ user, onLogout }) {
   );
 }
 
-function SideMenu({ compact, role, onNavigate }) {
+function SideMenu({ compact, onNavigate }) {
+  const { user } = useAuth();
   const { pathname } = useLocation();
+  const items = (section) => section.items.filter((it) => canSee(it, user));
+  // Highlight the most specific match (so /purchase/new-request does not also light up Purchase)
+  const allVisible = SECTIONS.flatMap(items);
+  const active = allVisible
+    .filter((m) => pathname === m.to || pathname.startsWith(`${m.to}/`))
+    .sort((a, b) => b.to.length - a.to.length)[0]?.to;
+
   return (
     <Box
       sx={{
@@ -290,8 +336,8 @@ function SideMenu({ compact, role, onNavigate }) {
         }}
       >
         {SECTIONS.map((section, i) => {
-          const items = section.items.filter((it) => canSee(it, role));
-          if (!items.length) return null;
+          const list = items(section);
+          if (!list.length) return null;
           return (
             <List
               key={section.title}
@@ -319,14 +365,15 @@ function SideMenu({ compact, role, onNavigate }) {
                 )
               }
             >
-              {items.map((m) => {
+              {list.map((m) => {
                 const button = (
                   <ListItemButton
                     key={m.to}
                     component={NavLink}
                     to={m.to}
+                    end
                     onClick={onNavigate}
-                    selected={pathname.startsWith(m.to)}
+                    selected={active === m.to}
                     sx={{
                       mx: 1,
                       my: 0.25,
@@ -388,7 +435,6 @@ export default function Layout() {
   const [compact, setCompact] = useState(readCompact);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, logout } = useAuth();
-  const role = user?.role || "super_admin";
   const width = compact ? MINI : FULL;
   const today = new Date().toLocaleDateString("en-GB", {
     weekday: "long",
@@ -455,7 +501,9 @@ export default function Layout() {
             {today}
           </Typography>
           <NotificationBell />
-          <ApprovalCenter />
+          <HelpCenter />
+          <IdleTimer />
+          {can(user, "approvals.view") && <ApprovalCenter />}
           <UserMenu user={user} onLogout={logout} />
         </Toolbar>
       </AppBar>
@@ -471,11 +519,7 @@ export default function Layout() {
           }}
         >
           <Toolbar sx={{ minHeight: HEADER }} />
-          <SideMenu
-            compact={false}
-            role={role}
-            onNavigate={() => setMobileOpen(false)}
-          />
+          <SideMenu compact={false} onNavigate={() => setMobileOpen(false)} />
         </Drawer>
       ) : (
         <Drawer
@@ -493,7 +537,7 @@ export default function Layout() {
           }}
         >
           <Toolbar sx={{ minHeight: HEADER }} />
-          <SideMenu compact={compact} role={role} />
+          <SideMenu compact={compact} />
         </Drawer>
       )}
 

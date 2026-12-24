@@ -23,9 +23,8 @@ import OrderDialog from "../components/OrderDialog";
 import ReceiptDialog from "../components/ReceiptDialog";
 import { d } from "../utils/format";
 import PageHeader from "../components/PageHeader";
-import EmptyState from "../components/EmptyState";
-import TaskAltIcon from "@mui/icons-material/TaskAlt";
-import SearchOffIcon from "@mui/icons-material/SearchOff";
+import { useAuth } from "../auth/AuthContext";
+import { can } from "../auth/permissions";
 
 const EVENTS = [
   [/To-Do done/i, "Task Done", "success"],
@@ -63,6 +62,20 @@ const toText = (html) => {
     .trim();
 };
 
+// Odoo's "Dear X, VAAHINI has just assigned you the following activity ..." -> one clear line
+const ACTIVITY_RE =
+  /Dear\s+(.+?)\s*,.*?Document:\s*"?([^"]+?)"?\s*\(.*?Summary:\s*(.+?)\s*Deadline:\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/s;
+const tidy = (text) => {
+  const m = text.match(ACTIVITY_RE);
+  if (!m) return text;
+  const due = new Date(+m[6], +m[4] - 1, +m[5]).toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+  return `${m[3].replace(/^\s*Escalation:\s*/i, "").trim()} - assigned to ${m[1].trim()} (due ${due})`;
+};
+
 const toDate = (s) => new Date(s.replace(" ", "T") + "Z");
 const dayLabel = (s) =>
   toDate(s).toLocaleDateString("en-IN", {
@@ -76,6 +89,16 @@ const timeLabel = (s) =>
 const openApprovals = () =>
   window.dispatchEvent(new Event("vaahini:open-approvals"));
 
+// Both columns share one height on large screens and scroll inside themselves
+const PANEL_HEIGHT = { lg: "calc(100vh - 330px)" };
+const scrollArea = {
+  flexGrow: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  pr: 1,
+  maxHeight: { xs: "70vh", lg: "none" },
+};
+
 function EventItem({ e, onOpen }) {
   const [open, setOpen] = useState(false);
   const lines = e.body.split("\n");
@@ -86,7 +109,7 @@ function EventItem({ e, onOpen }) {
       sx={{
         borderLeft: `3px solid ${e.by_bot ? SANMAR.lime : SANMAR.grey}`,
         pl: 2,
-        py: 1,
+        py: 0.75,
       }}
     >
       <Box
@@ -95,7 +118,7 @@ function EventItem({ e, onOpen }) {
         <Typography
           variant="body2"
           color="text.secondary"
-          sx={{ minWidth: 70 }}
+          sx={{ minWidth: 66 }}
         >
           {timeLabel(e.date)}
         </Typography>
@@ -134,7 +157,7 @@ function EventItem({ e, onOpen }) {
         <Button
           size="small"
           onClick={() => setOpen(!open)}
-          sx={{ p: 0, mt: 0.5 }}
+          sx={{ p: 0, mt: 0.25, minWidth: 0 }}
         >
           {open ? "Show less" : "Show more"}
         </Button>
@@ -146,6 +169,7 @@ function EventItem({ e, onOpen }) {
 function TaskCard({ t, today, onOpenDoc, onChanged }) {
   const [marking, setMarking] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const late = t.due < today;
@@ -167,8 +191,14 @@ function TaskCard({ t, today, onOpenDoc, onChanged }) {
   };
 
   return (
-    <Card sx={{ p: 2, borderColor: late ? "error.main" : undefined }}>
-      <Typography fontWeight={700}>{t.task}</Typography>
+    <Card
+      sx={{
+        p: 1.5,
+        flexShrink: 0,
+        borderColor: late ? "error.main" : undefined,
+      }}
+    >
+      <Typography sx={{ fontWeight: 700 }}>{t.task}</Typography>
       <Box
         sx={{
           display: "flex",
@@ -248,23 +278,25 @@ function TaskCard({ t, today, onOpenDoc, onChanged }) {
           spacing={1}
           sx={{ mt: 1.5, justifyContent: "flex-end" }}
         >
-          {isApproval && (
+          {isApproval && can(user, "approvals.view") && (
             <Button size="small" variant="contained" onClick={openApprovals}>
               Open approval
             </Button>
           )}
-          {isReorder && (
+          {isReorder && can(user, "approve.lowstock") && (
             <Button size="small" variant="contained" onClick={openApprovals}>
               Choose vendor
             </Button>
           )}
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => setMarking(true)}
-          >
-            Mark done
-          </Button>
+          {can(user, "tasks.done") && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setMarking(true)}
+            >
+              Mark done
+            </Button>
+          )}
         </Stack>
       )}
     </Card>
@@ -306,8 +338,8 @@ export default function ActivityPage() {
     for (const f of feed) {
       const key = `${f.date}|${f.text}`;
       if (!map.has(key)) {
-        const body = toText(f.text);
-        map.set(key, { ...f, body, event: classify(body), docs: [] });
+        const raw = toText(f.text);
+        map.set(key, { ...f, body: tidy(raw), event: classify(raw), docs: [] });
       }
       map
         .get(key)
@@ -351,7 +383,7 @@ export default function ActivityPage() {
       <Box
         sx={{
           display: "grid",
-          gap: 2,
+          gap: 1.5,
           gridTemplateColumns: { xs: "repeat(2, 1fr)", lg: "repeat(4, 1fr)" },
         }}
       >
@@ -376,11 +408,15 @@ export default function ActivityPage() {
           display: "grid",
           gap: 2,
           gridTemplateColumns: { xs: "1fr", lg: "2fr 1fr" },
-          alignItems: "start",
+          height: PANEL_HEIGHT,
+          minHeight: { lg: 480 },
         }}
       >
-        <SectionCard title="Activity Feed">
-          <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1.5, mb: 2 }}>
+        <SectionCard title="Activity Feed" sx={{ minHeight: 0 }}>
+          <Stack
+            direction="row"
+            sx={{ flexWrap: "wrap", gap: 1.5, flexShrink: 0 }}
+          >
             <ToggleButtonGroup
               exclusive
               size="small"
@@ -408,7 +444,7 @@ export default function ActivityPage() {
               placeholder="Search P00026, vendor, reminder..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              sx={{ minWidth: 260, flexGrow: 1 }}
+              sx={{ minWidth: 240, flexGrow: 1 }}
               slotProps={{
                 input: {
                   startAdornment: (
@@ -420,20 +456,22 @@ export default function ActivityPage() {
               }}
             />
           </Stack>
-          <Box sx={{ maxHeight: "70vh", overflowY: "auto", pr: 1 }}>
-            {tasks.length === 0 && (
-              <Typography color="text.secondary">
-                Nothing waiting - all clear
+          <Box sx={scrollArea}>
+            {shown.length === 0 && (
+              <Typography color="text.secondary" sx={{ py: 2 }}>
+                No activity matches your filters
               </Typography>
             )}
-            {days.map((day) => (
-              <Box key={day.label} sx={{ mb: 3 }}>
-                <Typography variant="h6" sx={{ color: "success.main", mb: 1 }}>
+            {days.map((day, i) => (
+              <Box key={day.label} sx={{ mb: i === days.length - 1 ? 0 : 2 }}>
+                <Typography
+                  sx={{ color: "success.main", fontWeight: 700, mb: 1 }}
+                >
                   {day.label}
                 </Typography>
-                <Stack spacing={1.5}>
-                  {day.items.map((e, i) => (
-                    <EventItem key={i} e={e} onOpen={openDoc} />
+                <Stack spacing={1}>
+                  {day.items.map((e, j) => (
+                    <EventItem key={j} e={e} onOpen={openDoc} />
                   ))}
                 </Stack>
               </Box>
@@ -441,8 +479,16 @@ export default function ActivityPage() {
           </Box>
         </SectionCard>
 
-        <SectionCard title="Tasks Waiting For A Person">
-          <Stack spacing={1.5}>
+        <SectionCard
+          title="Tasks Waiting for a Person"
+          action={
+            tasks.length > 0 && (
+              <Chip size="small" variant="outlined" label={tasks.length} />
+            )
+          }
+          sx={{ minHeight: 0 }}
+        >
+          <Stack spacing={1.5} sx={scrollArea}>
             {tasks.length === 0 && (
               <Typography color="text.secondary">
                 Nothing waiting - all clear

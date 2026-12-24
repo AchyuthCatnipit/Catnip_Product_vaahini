@@ -18,6 +18,8 @@ const BILLING = {
   "to invoice": "To Bill",
   invoiced: "Fully Billed",
 };
+export const poLabel = (v) => (PO[v] ? PO[v][0] : v || "-");
+export const receiptLabel = (v) => (RECEIPT[v] ? RECEIPT[v][0] : v || "-");
 
 export function PoStatus({ state }) {
   const [label, color, variant] = PO[state] || [state, "default", "outlined"];

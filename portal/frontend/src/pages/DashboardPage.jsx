@@ -1,16 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  CircularProgress,
-  Stack,
-  Typography,
-} from "@mui/material";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import { DataGrid } from "@mui/x-data-grid";
+import { Alert, Box, Chip, Stack, Typography } from "@mui/material";
+import DataGrid from "../components/AppGrid";
 import {
   Bar,
   BarChart,
@@ -39,26 +30,35 @@ const inr = (v) =>
     maximumFractionDigits: 0,
   }).format(v || 0);
 const num = (v) => new Intl.NumberFormat("en-IN").format(v || 0);
-const grid = (min) => ({
-  display: "grid",
-  gap: 3,
-  gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))`,
-});
-const axis = { stroke: SANMAR.grey, fontSize: 12 };
+const axis = { stroke: SANMAR.grey, fontSize: 11, tickLine: false };
 const tip = {
   contentStyle: {
     background: "#232323",
     border: `1px solid ${SANMAR.border}`,
     borderRadius: 8,
+    fontSize: 12,
   },
   labelStyle: { color: SANMAR.light },
   itemStyle: { color: SANMAR.light },
 };
+const legend = { wrapperStyle: { fontSize: 12, paddingTop: 4 }, iconSize: 10 };
 
-function ChartCard({ title, children }) {
+const CHALLAN_COLOUR = (status) =>
+  status === "received" || status === "matched"
+    ? "success"
+    : [
+          "exception",
+          "manual_review",
+          "extraction_failed",
+          "receipt_error",
+        ].includes(status)
+      ? "warning"
+      : "default";
+
+function ChartCard({ title, height = 230, children }) {
   return (
     <SectionCard title={title}>
-      <Box sx={{ height: 290 }}>
+      <Box sx={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
           {children}
         </ResponsiveContainer>
@@ -68,22 +68,36 @@ function ChartCard({ title, children }) {
 }
 
 function TableCard({ title, rows, columns, empty, onRowClick }) {
+  const paged = rows.length > 6;
+  const height = paged ? 300 : 42 + Math.max(rows.length, 1) * 38 + 2;
   return (
-    <SectionCard title={title}>
+    <SectionCard
+      title={title}
+      action={
+        rows.length > 0 && (
+          <Chip size="small" variant="outlined" label={rows.length} />
+        )
+      }
+    >
       {rows.length === 0 ? (
-        <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
+        <Typography color="text.secondary" sx={{ py: 2, textAlign: "center" }}>
           {empty}
         </Typography>
       ) : (
-        <Box sx={{ height: 330 }}>
+        <Box sx={{ height }}>
           <DataGrid
             rows={rows}
             columns={columns}
             density="compact"
+            showToolbar={false}
+            hideFooter={!paged}
             disableRowSelectionOnClick
             onRowClick={onRowClick}
-            pageSizeOptions={[5, 10]}
-            initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
+            columnHeaderHeight={40}
+            rowHeight={38}
+            pageSizeOptions={[6, 12]}
+            initialState={{ pagination: { paginationModel: { pageSize: 6 } } }}
+            sx={{ border: 0, "& .MuiDataGrid-row": { cursor: "pointer" } }}
           />
         </Box>
       )}
@@ -95,21 +109,15 @@ export default function DashboardPage() {
   const nav = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [updated, setUpdated] = useState(null);
   const [period, setPeriod] = useState({ key: "all" });
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await api.get("/dashboard", { params: periodParams(period) });
       setData(res.data);
       setError("");
-      setUpdated(new Date());
     } catch (e) {
       setError(errorText(e));
-    } finally {
-      setLoading(false);
     }
   }, [period]);
 
@@ -119,9 +127,7 @@ export default function DashboardPage() {
     return () => clearInterval(timer);
   }, [load]);
 
-  if (!data) {
-    return <CardsSkeleton />;
-  }
+  if (!data) return <CardsSkeleton />;
 
   const p = data.purchase;
   const inv = data.inventory;
@@ -142,9 +148,10 @@ export default function DashboardPage() {
     scheduled: r.scheduled?.slice(0, 10),
   }));
   const tasks = data.tasks.map((t) => ({ ...t, due: t.due || "-" }));
+  const challans = Object.entries(data.challans);
 
   return (
-    <Stack spacing={3}>
+    <Stack spacing={2}>
       <PageHeader
         title="Dashboard"
         subtitle="Purchase Orders  |  Goods Receipt & Reorder"
@@ -153,146 +160,149 @@ export default function DashboardPage() {
       <PeriodBar value={period} onChange={setPeriod} />
       {error && <Alert severity="error">{error}</Alert>}
 
-      {/* Row 1 - main tiles */}
-      <Box sx={grid(260)}>
-        <SectionCard title="Purchase">
-          <StatTile
-            label="RFQs Drafted"
-            value={p.rfqs_draft}
-            onClick={() => nav("/purchase?tab=rfq")}
-          />
-          <StatTile
-            label="RFQs Sent"
-            value={p.rfqs_sent}
-            onClick={() => nav("/purchase?tab=rfq")}
-          />
-          <StatTile
-            label="POs Confirmed"
-            value={p.pos_confirmed}
-            tone="good"
-            onClick={() => nav("/purchase?tab=po")}
-          />
-          <StatTile
-            label="Cancelled"
-            value={p.cancelled}
-            onClick={() => nav("/purchase?tab=cancel")}
-          />
-        </SectionCard>
-        <SectionCard title="Approvals & Follow-up">
-          <StatTile
-            label="Tasks Waiting For You"
-            value={tasks.length}
-            tone={tasks.length ? "warn" : "good"}
-            onClick={() => nav("/activity")}
-          />
-          <StatTile
-            label="Late Deliveries"
-            value={inv.late_deliveries}
-            tone={inv.late_deliveries ? "danger" : "good"}
-            onClick={() => nav("/inventory?tab=late")}
-          />
-        </SectionCard>
-        <SectionCard title="Receipts">
-          <StatTile
-            label="Open Receipts"
-            value={inv.receipts_open}
-            onClick={() => nav("/inventory?tab=receipts")}
-          />
-          <StatTile
-            label="Goods Received"
-            value={inv.receipts_done}
-            tone="good"
-            onClick={() => nav("/inventory?tab=receipts")}
-          />
-          <StatTile
-            label="Backorders Open"
-            value={inv.backorders_open}
-            tone={inv.backorders_open ? "warn" : "good"}
-            onClick={() => nav("/inventory?tab=receipts")}
-          />
-        </SectionCard>
-        <SectionCard title="Stock">
-          <StatTile
-            label="Products Below Minimum"
-            value={inv.products_low}
-            tone={inv.products_low ? "danger" : "good"}
-            onClick={() => nav("/inventory?tab=stock")}
-          />
-          <StatTile
-            label="Stock Value"
-            value={inr(inv.stock_value)}
-            onClick={() => nav("/inventory?tab=stock")}
-          />
-        </SectionCard>
-      </Box>
-
-      {/* Row 2 - spend, challans, AI, bots */}
-      <Box sx={grid(260)}>
-        <SectionCard title="Spend">
-          <StatTile label="Total Confirmed Spend" value={inr(p.total_spend)} />
-          <StatTile label="Use Case 1 RFQs" value={p.uc1_rfqs} />
-          <StatTile label="Reorder RFQs (UC2)" value={p.reorder_rfqs} />
-        </SectionCard>
-        <SectionCard title="Challans (UC2)">
-          {Object.keys(data.challans).length === 0 ? (
-            <Typography
-              color="text.secondary"
-              sx={{ py: 2, textAlign: "center" }}
-            >
-              No challans in this run
-            </Typography>
-          ) : (
-            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, py: 1 }}>
-              {Object.entries(data.challans).map(([status, count]) => (
-                <Chip
-                  key={status}
-                  label={`${status.replace(/_/g, " ")}: ${count}`}
-                  variant="outlined"
-                  color={
-                    status === "received" || status === "matched"
-                      ? "success"
-                      : [
-                            "exception",
-                            "manual_review",
-                            "extraction_failed",
-                            "receipt_error",
-                          ].includes(status)
-                        ? "warning"
-                        : "default"
-                  }
-                  onClick={() => nav("/inventory?tab=challans")}
-                />
-              ))}
-            </Box>
-          )}
-        </SectionCard>
+      {/* KPI strip */}
+      <Box
+        sx={{
+          display: "grid",
+          gap: 1.5,
+          gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
+        }}
+      >
+        <StatTile
+          label="Open RFQs"
+          value={num(p.rfqs_draft + p.rfqs_sent)}
+          hint={`${p.rfqs_sent} sent · ${p.rfqs_draft} drafted`}
+          onClick={() => nav("/purchase?tab=rfq")}
+        />
+        <StatTile
+          label="POs Confirmed"
+          value={num(p.pos_confirmed)}
+          tone="good"
+          hint={`${num(p.cancelled)} cancelled`}
+          onClick={() => nav("/purchase?tab=po")}
+        />
+        <StatTile
+          label="Confirmed Spend"
+          value={inr(p.total_spend)}
+          hint={`UC1 RFQs ${num(p.uc1_rfqs)} · Reorder ${num(p.reorder_rfqs)}`}
+          onClick={() => nav("/reports")}
+        />
+        <StatTile
+          label="Tasks Waiting"
+          value={tasks.length}
+          tone={tasks.length ? "warn" : "good"}
+          hint={tasks.length ? "need a person" : "all clear"}
+          onClick={() => nav("/activity")}
+        />
+        <StatTile
+          label="Late Deliveries"
+          value={inv.late_deliveries}
+          tone={inv.late_deliveries ? "danger" : "good"}
+          onClick={() => nav("/inventory?tab=late")}
+        />
+        <StatTile
+          label="Open Receipts"
+          value={inv.receipts_open}
+          onClick={() => nav("/inventory?tab=receipts")}
+        />
+        <StatTile
+          label="Goods Received"
+          value={inv.receipts_done}
+          tone="good"
+          onClick={() => nav("/inventory?tab=receipts")}
+        />
+        <StatTile
+          label="Backorders Open"
+          value={inv.backorders_open}
+          tone={inv.backorders_open ? "warn" : "good"}
+          onClick={() => nav("/inventory?tab=receipts")}
+        />
+        <StatTile
+          label="Below Minimum"
+          value={inv.products_low}
+          tone={inv.products_low ? "danger" : "good"}
+          hint={inv.products_low ? "products to reorder" : "stock healthy"}
+          onClick={() => nav("/inventory?tab=stock")}
+        />
+        <StatTile
+          label="Stock Value"
+          value={inr(inv.stock_value)}
+          onClick={() => nav("/inventory?tab=stock")}
+        />
         {SHOW_AI_AND_BOTS && (
           <>
-            <SectionCard title="AI Usage">
-              <StatTile label="Tokens Used" value={num(ai.total_tokens)} />
-              <StatTile label="AI Calls" value={num(ai.calls)} />
-            </SectionCard>
-            <SectionCard title="Bot Runs">
-              <StatTile label="Passed" value={bots.passed} tone="good" />
-              <StatTile
-                label="Failed"
-                value={bots.failed}
-                tone={bots.failed ? "danger" : "good"}
-              />
-            </SectionCard>
+            <StatTile
+              label="AI Tokens"
+              value={num(ai.total_tokens)}
+              hint={`${num(ai.calls)} calls`}
+            />
+            <StatTile
+              label="Bot Runs"
+              value={`${bots.passed} / ${bots.failed}`}
+              tone={bots.failed ? "danger" : "good"}
+              hint="passed / failed"
+            />
           </>
         )}
       </Box>
 
-      {/* Row 3 - charts */}
-      <Box sx={grid(440)}>
-        <ChartCard title="RFQs Created & POs Confirmed (30 days)">
-          <LineChart data={trend}>
-            <CartesianGrid stroke={SANMAR.border} strokeDasharray="3 3" />
-            <XAxis dataKey="day" {...axis} />
+      {/* Challan status strip */}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          flexWrap: "wrap",
+          px: 2,
+          py: 1,
+          border: `1px solid ${SANMAR.border}`,
+          borderRadius: 2,
+          bgcolor: "background.paper",
+        }}
+      >
+        <Typography variant="body2" sx={{ fontWeight: 700, mr: 1 }}>
+          Delivery challans (UC2)
+        </Typography>
+        {challans.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            No challans in this period
+          </Typography>
+        ) : (
+          challans.map(([status, count]) => (
+            <Chip
+              key={status}
+              size="small"
+              variant="outlined"
+              color={CHALLAN_COLOUR(status)}
+              label={`${status.replace(/_/g, " ")}: ${count}`}
+              onClick={() => nav("/inventory?tab=challans")}
+            />
+          ))
+        )}
+      </Box>
+
+      {/* Charts */}
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          gridTemplateColumns: { xs: "1fr", md: "1fr 1fr", xl: "1fr 1fr 1fr" },
+        }}
+      >
+        <ChartCard title="RFQs & POs (30 days)">
+          <LineChart
+            data={trend}
+            margin={{ top: 8, right: 12, left: -18, bottom: 0 }}
+          >
+            <CartesianGrid
+              stroke={SANMAR.border}
+              strokeDasharray="3 3"
+              vertical={false}
+            />
+            <XAxis dataKey="day" {...axis} minTickGap={16} />
             <YAxis allowDecimals={false} {...axis} />
             <Tooltip {...tip} />
-            <Legend />
+            <Legend {...legend} />
             <Line
               type="monotone"
               dataKey="rfqs_created"
@@ -311,43 +321,59 @@ export default function DashboardPage() {
             />
           </LineChart>
         </ChartCard>
-        <ChartCard title="Spend By Vendor">
+        <ChartCard title="Spend by Vendor">
           <BarChart
             data={p.spend_by_vendor}
             layout="vertical"
-            margin={{ left: 20 }}
+            margin={{ top: 4, right: 12, left: 0, bottom: 0 }}
           >
-            <CartesianGrid stroke={SANMAR.border} strokeDasharray="3 3" />
+            <CartesianGrid
+              stroke={SANMAR.border}
+              strokeDasharray="3 3"
+              horizontal={false}
+            />
             <XAxis
               type="number"
               {...axis}
               tickFormatter={(v) => `${Math.round(v / 1000)}k`}
             />
-            <YAxis type="category" dataKey="vendor" width={170} {...axis} />
+            <YAxis type="category" dataKey="vendor" width={150} {...axis} />
             <Tooltip {...tip} formatter={(v) => inr(v)} />
             <Bar
               dataKey="spend"
               name="Spend"
               fill={SANMAR.green}
-              radius={[0, 6, 6, 0]}
+              radius={[0, 4, 4, 0]}
+              barSize={18}
             />
           </BarChart>
         </ChartCard>
         <ChartCard title="Stock On Hand vs Minimum">
-          <BarChart data={stockChart}>
-            <CartesianGrid stroke={SANMAR.border} strokeDasharray="3 3" />
+          <BarChart
+            data={stockChart}
+            margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+          >
+            <CartesianGrid
+              stroke={SANMAR.border}
+              strokeDasharray="3 3"
+              vertical={false}
+            />
             <XAxis dataKey="code" {...axis} />
             <YAxis {...axis} />
             <Tooltip {...tip} />
-            <Legend />
-            <Bar dataKey="On hand" fill={SANMAR.lime} radius={[6, 6, 0, 0]} />
-            <Bar dataKey="Minimum" fill={SANMAR.grey} radius={[6, 6, 0, 0]} />
+            <Legend {...legend} />
+            <Bar dataKey="On hand" fill={SANMAR.lime} radius={[4, 4, 0, 0]} />
+            <Bar dataKey="Minimum" fill={SANMAR.grey} radius={[4, 4, 0, 0]} />
           </BarChart>
         </ChartCard>
         {SHOW_AI_AND_BOTS && (
-          <ChartCard title="AI Tokens By Task">
+          <ChartCard title="AI Tokens by Task">
             <BarChart data={aiTasks}>
-              <CartesianGrid stroke={SANMAR.border} strokeDasharray="3 3" />
+              <CartesianGrid
+                stroke={SANMAR.border}
+                strokeDasharray="3 3"
+                vertical={false}
+              />
               <XAxis dataKey="task" {...axis} />
               <YAxis {...axis} />
               <Tooltip {...tip} formatter={(v) => num(v)} />
@@ -355,43 +381,62 @@ export default function DashboardPage() {
                 dataKey="tokens"
                 name="Tokens"
                 fill={SANMAR.lime}
-                radius={[6, 6, 0, 0]}
+                radius={[4, 4, 0, 0]}
               />
             </BarChart>
           </ChartCard>
         )}
       </Box>
 
-      {/* Row 4 - tables */}
-      <Box sx={grid(520)}>
+      {/* Lists */}
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
+        }}
+      >
         <TableCard
           title="Late Deliveries"
           rows={late}
           empty="No late deliveries"
           onRowClick={() => nav("/inventory?tab=late")}
           columns={[
-            { field: "reference", headerName: "Receipt", flex: 1 },
-            { field: "po", headerName: "PO", width: 90 },
-            { field: "vendor", headerName: "Vendor", flex: 1.4 },
+            {
+              field: "reference",
+              headerName: "Receipt",
+              flex: 1,
+              minWidth: 120,
+            },
+            { field: "po", headerName: "PO", width: 85 },
+            { field: "vendor", headerName: "Vendor", flex: 1.4, minWidth: 150 },
             { field: "scheduled", headerName: "Expected", width: 110 },
             {
               field: "days_late",
               headerName: "Days Late",
-              width: 95,
+              width: 90,
               type: "number",
+              renderCell: (r) => (
+                <b style={{ color: "#FF5A5A" }}>{r.row.days_late}</b>
+              ),
             },
           ]}
         />
         <TableCard
-          title="Tasks Waiting For A Person"
+          title="Tasks Waiting for a Person"
           rows={tasks}
           empty="Nothing waiting - all clear"
           onRowClick={() => nav("/activity")}
           columns={[
-            { field: "task", headerName: "Task", flex: 1.6 },
-            { field: "document", headerName: "Document", width: 100 },
-            { field: "due", headerName: "Due", width: 110 },
-            { field: "assigned_to", headerName: "Assigned To", flex: 1 },
+            { field: "task", headerName: "Task", flex: 1.6, minWidth: 200 },
+            { field: "document", headerName: "Document", width: 95 },
+            { field: "due", headerName: "Due", width: 105 },
+            {
+              field: "assigned_to",
+              headerName: "Assigned To",
+              flex: 1,
+              minWidth: 120,
+            },
           ]}
         />
       </Box>

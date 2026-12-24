@@ -14,7 +14,7 @@ import {
 } from "@mui/material";
 import DownloadIcon from "@mui/icons-material/Download";
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from "../components/AppGrid";
 import {
   Bar,
   BarChart,
@@ -64,11 +64,43 @@ const dateSx = {
 };
 const tip = {
   contentStyle: {
-    background: SANMAR.dark,
+    background: "#232323",
     border: `1px solid ${SANMAR.border}`,
+    borderRadius: 8,
+    fontSize: 12,
   },
 };
-const gridH = (n, max = 420) => Math.min(130 + Math.max(n, 1) * 40, max);
+const axis = { stroke: SANMAR.grey, fontSize: 11, tickLine: false };
+const CHART_H = 240;
+const ROW_H = 40;
+const HEAD_H = 42;
+const PAGE = 10;
+// Table height that fits its rows exactly (footer only when paging is needed)
+const tableH = (n) =>
+  HEAD_H + Math.min(Math.max(n, 1), PAGE) * ROW_H + 2 + (n > PAGE ? 52 : 0);
+const gridProps = (n) => ({
+  density: "compact",
+  showToolbar: false,
+  disableRowSelectionOnClick: true,
+  rowHeight: ROW_H,
+  columnHeaderHeight: HEAD_H,
+  hideFooter: n <= PAGE,
+  pageSizeOptions: [PAGE, 25],
+  initialState: { pagination: { paginationModel: { pageSize: PAGE } } },
+  sx: { border: 0 },
+});
+
+function ChartCard({ title, children }) {
+  return (
+    <SectionCard title={title}>
+      <Box sx={{ height: CHART_H }}>
+        <ResponsiveContainer width="100%" height="100%">
+          {children}
+        </ResponsiveContainer>
+      </Box>
+    </SectionCard>
+  );
+}
 
 export default function ReportsPage() {
   const navigate = useNavigate();
@@ -160,7 +192,12 @@ export default function ReportsPage() {
       />
 
       <Box
-        sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "center" }}
+        sx={{
+          display: "flex",
+          gap: 1.5,
+          flexWrap: "wrap",
+          alignItems: "center",
+        }}
       >
         <ToggleButtonGroup
           exclusive
@@ -199,7 +236,7 @@ export default function ReportsPage() {
             />
           </>
         )}
-        <Typography color="text.secondary">
+        <Typography variant="body2" color="text.secondary">
           {range.date_from} to {range.date_to}
         </Typography>
       </Box>
@@ -213,299 +250,316 @@ export default function ReportsPage() {
 
       {data && (
         <>
+          {/* KPI strip */}
           <Box
             sx={{
               display: "grid",
-              gap: 2,
-              gridTemplateColumns: {
-                xs: "repeat(2, 1fr)",
-                md: "repeat(3, 1fr)",
-                xl: "repeat(6, 1fr)",
-              },
+              gap: 1.5,
+              gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
             }}
           >
-            <StatTile label="Total Spend" value={inrShort(s.spend)} />
+            <StatTile
+              label="Total Spend"
+              value={inrShort(s.spend)}
+              hint="incl. GST"
+            />
             <StatTile label="POs Confirmed" value={num(s.pos)} />
             <StatTile label="Vendors Used" value={num(s.vendors)} />
             <StatTile
               label="AI Saved vs Highest"
               value={inrShort(s.saved_vs_highest)}
               tone="good"
+              hint={`vs average ${inrShort(s.saved_vs_average)}`}
             />
-            <StatTile label="Saved %" value={`${s.saved_pct}%`} tone="good" />
+            <StatTile
+              label="Saved %"
+              value={`${s.saved_pct}%`}
+              tone="good"
+              hint="of compared lines"
+            />
             <StatTile
               label="Lowest Price Chosen"
               value={`${s.lowest_chosen} / ${s.lines_compared}`}
+              hint="AI selections"
             />
           </Box>
 
-          <SectionCard title="AI Supplier Selection - Savings">
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-              Chosen quote vs the other vendors' quotes for the same request
-              (prices excl. GST). "Not lowest" means the AI picked a slightly
-              dearer vendor for another reason, such as faster delivery. Click a
-              row to open the PO.
-            </Typography>
-            <Box sx={{ height: gridH(data.savings.length) }}>
-              <DataGrid
-                rows={data.savings}
-                density="compact"
-                disableRowSelectionOnClick
-                sx={{ "& .MuiDataGrid-row": { cursor: "pointer" } }}
-                onRowClick={(p) => navigate(`/purchase/order/${p.row.po_id}`)}
-                columns={[
-                  { field: "po", headerName: "PO", width: 90 },
-                  { field: "vendor", headerName: "Vendor Chosen", width: 180 },
-                  {
-                    field: "product",
-                    headerName: "Product",
-                    flex: 1,
-                    minWidth: 200,
-                  },
-                  {
-                    field: "qty",
-                    headerName: "Qty",
-                    width: 70,
-                    type: "number",
-                  },
-                  {
-                    field: "chosen",
-                    headerName: "Chosen",
-                    width: 100,
-                    type: "number",
-                    renderCell: (p) => inr(p.row.chosen),
-                  },
-                  {
-                    field: "others",
-                    headerName: "Other Quotes",
-                    flex: 1,
-                    minWidth: 220,
-                  },
-                  {
-                    field: "saved_vs_highest",
-                    headerName: "Saved",
-                    width: 110,
-                    type: "number",
-                    renderCell: (p) => inr(p.row.saved_vs_highest),
-                  },
-                  {
-                    field: "lowest",
-                    headerName: "",
-                    width: 130,
-                    valueGetter: (v) => (v ? "Lowest price" : "Not lowest"),
-                    renderCell: (p) => (
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        color={p.row.lowest ? "success" : "warning"}
-                        label={p.row.lowest ? "Lowest price" : "Not lowest"}
-                      />
-                    ),
-                  },
-                ]}
+          {/* Savings */}
+          <SectionCard
+            title="AI Supplier Selection - Savings"
+            action={
+              <Typography variant="caption" color="text.secondary">
+                prices excl. GST · click a row to open the PO
+              </Typography>
+            }
+          >
+            {data.savings.length === 0 ? (
+              <Typography color="text.secondary" sx={{ py: 1 }}>
+                No AI comparisons in this period
+              </Typography>
+            ) : (
+              <Box sx={{ height: tableH(data.savings.length) }}>
+                <DataGrid
+                  rows={data.savings}
+                  {...gridProps(data.savings.length)}
+                  sx={{
+                    border: 0,
+                    "& .MuiDataGrid-row": { cursor: "pointer" },
+                  }}
+                  onRowClick={(p) => navigate(`/purchase/order/${p.row.po_id}`)}
+                  columns={[
+                    { field: "po", headerName: "PO", width: 90 },
+                    {
+                      field: "vendor",
+                      headerName: "Vendor Chosen",
+                      width: 180,
+                    },
+                    {
+                      field: "product",
+                      headerName: "Product",
+                      flex: 1,
+                      minWidth: 200,
+                    },
+                    {
+                      field: "qty",
+                      headerName: "Qty",
+                      width: 70,
+                      type: "number",
+                    },
+                    {
+                      field: "chosen",
+                      headerName: "Chosen",
+                      width: 100,
+                      type: "number",
+                      renderCell: (p) => inr(p.row.chosen),
+                    },
+                    {
+                      field: "others",
+                      headerName: "Other Quotes",
+                      flex: 1,
+                      minWidth: 220,
+                    },
+                    {
+                      field: "saved_vs_highest",
+                      headerName: "Saved",
+                      width: 110,
+                      type: "number",
+                      renderCell: (p) => inr(p.row.saved_vs_highest),
+                    },
+                    {
+                      field: "lowest",
+                      headerName: "",
+                      width: 125,
+                      valueGetter: (v) => (v ? "Lowest price" : "Not lowest"),
+                      renderCell: (p) => (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          color={p.row.lowest ? "success" : "warning"}
+                          label={p.row.lowest ? "Lowest price" : "Not lowest"}
+                        />
+                      ),
+                    },
+                  ]}
+                />
+              </Box>
+            )}
+          </SectionCard>
+
+          {/* Charts - one row, same height */}
+          <Box
+            sx={{
+              display: "grid",
+              gap: 2,
+              gridTemplateColumns: {
+                xs: "1fr",
+                md: "1fr 1fr",
+                xl: "1fr 1fr 1fr",
+              },
+            }}
+          >
+            <ChartCard title="Spend by Vendor (incl. GST)">
+              <BarChart
+                data={data.by_vendor}
+                layout="vertical"
+                margin={{ top: 4, right: 16, left: 0, bottom: 0 }}
+              >
+                <CartesianGrid
+                  stroke={SANMAR.border}
+                  strokeDasharray="3 3"
+                  horizontal={false}
+                />
+                <XAxis type="number" {...axis} tickFormatter={inrShort} />
+                <YAxis type="category" dataKey="vendor" {...axis} width={150} />
+                <Tooltip {...tip} formatter={(v) => [inr(v), "Spend"]} />
+                <Bar
+                  dataKey="spend"
+                  fill={SANMAR.lime}
+                  radius={[0, 4, 4, 0]}
+                  maxBarSize={26}
+                />
+              </BarChart>
+            </ChartCard>
+            <ChartCard title="Top 10 Products (excl. GST)">
+              <BarChart
+                data={data.by_product.slice(0, 10)}
+                layout="vertical"
+                margin={{ top: 4, right: 16, left: 0, bottom: 0 }}
+              >
+                <CartesianGrid
+                  stroke={SANMAR.border}
+                  strokeDasharray="3 3"
+                  horizontal={false}
+                />
+                <XAxis type="number" {...axis} tickFormatter={inrShort} />
+                <YAxis
+                  type="category"
+                  dataKey="product"
+                  {...axis}
+                  width={170}
+                />
+                <Tooltip {...tip} formatter={(v) => [inr(v), "Spend"]} />
+                <Bar
+                  dataKey="spend"
+                  fill={SANMAR.green}
+                  radius={[0, 4, 4, 0]}
+                  maxBarSize={22}
+                />
+              </BarChart>
+            </ChartCard>
+            <ChartCard title="Spend by Month (incl. GST)">
+              <BarChart
+                data={data.by_month}
+                margin={{ top: 8, right: 16, left: 0, bottom: 0 }}
+              >
+                <CartesianGrid
+                  stroke={SANMAR.border}
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis dataKey="month" {...axis} />
+                <YAxis {...axis} tickFormatter={inrShort} width={64} />
+                <Tooltip {...tip} formatter={(v) => [inr(v), "Spend"]} />
+                <Bar
+                  dataKey="spend"
+                  fill={SANMAR.lime}
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={56}
+                />
+              </BarChart>
+            </ChartCard>
+          </Box>
+
+          {/* Automation - compact tile strip */}
+          <SectionCard title="Automation">
+            <Box
+              sx={{
+                display: "grid",
+                gap: 1.5,
+                gridTemplateColumns: "repeat(auto-fill, minmax(165px, 1fr))",
+              }}
+            >
+              <StatTile
+                label="Purchase Requests"
+                value={num(a.requests_submitted)}
+                hint={`${a.request_batches} batch(es)`}
+              />
+              <StatTile label="RFQs by Bots" value={num(a.rfqs_created)} />
+              <StatTile
+                label="Quotes Read by AI"
+                value={num(a.quotes_read_by_ai)}
+                tone="good"
+              />
+              <StatTile
+                label="POs Confirmed"
+                value={num(a.pos_confirmed)}
+                tone="good"
+              />
+              <StatTile
+                label="Challans Uploaded"
+                value={num(a.challans_uploaded)}
+              />
+              <StatTile label="Goods Receipts" value={num(a.receipts_done)} />
+              <StatTile
+                label="Bot Runs"
+                value={`${a.bot_runs_done} / ${a.bot_runs_failed}`}
+                tone={a.bot_runs_failed ? "warn" : "good"}
+                hint="done / failed"
+              />
+              <StatTile
+                label="Avg RFQ → PO"
+                value={
+                  a.avg_hours_rfq_to_po != null
+                    ? `${a.avg_hours_rfq_to_po} h`
+                    : "-"
+                }
               />
             </Box>
           </SectionCard>
 
-          <Box
-            sx={{
-              display: "grid",
-              gap: 2,
-              gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
-            }}
-          >
-            <SectionCard title="Spend by Vendor (incl. GST)">
-              <Box sx={{ height: 300 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={data.by_vendor}
-                    layout="vertical"
-                    margin={{ left: 20, right: 20 }}
-                  >
-                    <CartesianGrid stroke="rgba(255,255,255,0.06)" />
-                    <XAxis
-                      type="number"
-                      stroke={SANMAR.grey}
-                      tickFormatter={inrShort}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="vendor"
-                      stroke={SANMAR.grey}
-                      width={170}
-                    />
-                    <Tooltip {...tip} formatter={(v) => [inr(v), "Spend"]} />
-                    <Bar
-                      dataKey="spend"
-                      fill={SANMAR.lime}
-                      radius={[0, 4, 4, 0]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </Box>
-            </SectionCard>
-            <SectionCard title="Top 10 Products by Spend (excl. GST)">
-              <Box sx={{ height: 300 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={data.by_product.slice(0, 10)}
-                    layout="vertical"
-                    margin={{ left: 20, right: 20 }}
-                  >
-                    <CartesianGrid stroke="rgba(255,255,255,0.06)" />
-                    <XAxis
-                      type="number"
-                      stroke={SANMAR.grey}
-                      tickFormatter={inrShort}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="product"
-                      stroke={SANMAR.grey}
-                      width={200}
-                      tick={{ fontSize: 12 }}
-                    />
-                    <Tooltip {...tip} formatter={(v) => [inr(v), "Spend"]} />
-                    <Bar
-                      dataKey="spend"
-                      fill={SANMAR.green}
-                      radius={[0, 4, 4, 0]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </Box>
-            </SectionCard>
-          </Box>
-
-          <Box
-            sx={{
-              display: "grid",
-              gap: 2,
-              gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
-            }}
-          >
-            <SectionCard title="Spend by Month (incl. GST)">
-              <Box sx={{ height: 260 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data.by_month}>
-                    <CartesianGrid stroke="rgba(255,255,255,0.06)" />
-                    <XAxis dataKey="month" stroke={SANMAR.grey} />
-                    <YAxis stroke={SANMAR.grey} tickFormatter={inrShort} />
-                    <Tooltip {...tip} formatter={(v) => [inr(v), "Spend"]} />
-                    <Bar
-                      dataKey="spend"
-                      fill={SANMAR.lime}
-                      radius={[4, 4, 0, 0]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </Box>
-            </SectionCard>
-            <SectionCard title="Automation">
-              <Box
-                sx={{
-                  display: "grid",
-                  gap: 1.5,
-                  gridTemplateColumns: "repeat(2, 1fr)",
-                }}
-              >
-                {[
-                  ["Purchase requests", a.requests_submitted],
-                  ["RFQs created by bots", a.rfqs_created],
-                  ["Quotations read by AI", a.quotes_read_by_ai],
-                  ["POs confirmed", a.pos_confirmed],
-                  ["Challans uploaded", a.challans_uploaded],
-                  ["Goods receipts", a.receipts_done],
-                  [
-                    "Bot runs done / failed",
-                    `${a.bot_runs_done} / ${a.bot_runs_failed}`,
-                  ],
-                  [
-                    "Avg time RFQ → PO",
-                    a.avg_hours_rfq_to_po != null
-                      ? `${a.avg_hours_rfq_to_po} h`
-                      : "-",
-                  ],
-                ].map(([k, v]) => (
-                  <Box
-                    key={k}
-                    sx={{
-                      p: 1.5,
-                      border: 1,
-                      borderColor: "divider",
-                      borderRadius: 1,
-                    }}
-                  >
-                    <Typography variant="body2" color="text.secondary">
-                      {k}
-                    </Typography>
-                    <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                      {v}
-                    </Typography>
-                  </Box>
-                ))}
-              </Box>
-            </SectionCard>
-          </Box>
-
+          {/* Supplier performance */}
           <SectionCard title="Supplier Delivery Performance">
-            <Box sx={{ height: gridH(data.suppliers.length, 380) }}>
-              <DataGrid
-                rows={data.suppliers}
-                density="compact"
-                hideFooter
-                disableRowSelectionOnClick
-                columns={[
-                  {
-                    field: "vendor",
-                    headerName: "Vendor",
-                    flex: 1,
-                    minWidth: 200,
-                  },
-                  {
-                    field: "receipts",
-                    headerName: "Receipts",
-                    width: 100,
-                    type: "number",
-                  },
-                  {
-                    field: "on_time_pct",
-                    headerName: "On Time",
-                    width: 110,
-                    type: "number",
-                    renderCell: (p) =>
-                      p.row.on_time_pct == null ? (
-                        "-"
-                      ) : (
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          label={`${p.row.on_time_pct}%`}
-                          color={
-                            p.row.on_time_pct >= 90
-                              ? "success"
-                              : p.row.on_time_pct >= 70
-                                ? "warning"
-                                : "error"
-                          }
-                        />
-                      ),
-                  },
-                  {
-                    field: "avg_late_days",
-                    headerName: "Avg Days Late",
-                    width: 130,
-                    type: "number",
-                  },
-                  {
-                    field: "late_open",
-                    headerName: "Late Open POs",
-                    width: 130,
-                    type: "number",
-                  },
-                ]}
-              />
-            </Box>
+            {data.suppliers.length === 0 ? (
+              <Typography color="text.secondary" sx={{ py: 1 }}>
+                No deliveries in this period
+              </Typography>
+            ) : (
+              <Box sx={{ height: tableH(data.suppliers.length) }}>
+                <DataGrid
+                  rows={data.suppliers}
+                  {...gridProps(data.suppliers.length)}
+                  columns={[
+                    {
+                      field: "vendor",
+                      headerName: "Vendor",
+                      flex: 1,
+                      minWidth: 200,
+                    },
+                    {
+                      field: "receipts",
+                      headerName: "Receipts",
+                      width: 100,
+                      type: "number",
+                    },
+                    {
+                      field: "on_time_pct",
+                      headerName: "On Time",
+                      width: 110,
+                      type: "number",
+                      renderCell: (p) =>
+                        p.row.on_time_pct == null ? (
+                          "-"
+                        ) : (
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            label={`${p.row.on_time_pct}%`}
+                            color={
+                              p.row.on_time_pct >= 90
+                                ? "success"
+                                : p.row.on_time_pct >= 70
+                                  ? "warning"
+                                  : "error"
+                            }
+                          />
+                        ),
+                    },
+                    {
+                      field: "avg_late_days",
+                      headerName: "Avg Days Late",
+                      width: 130,
+                      type: "number",
+                    },
+                    {
+                      field: "late_open",
+                      headerName: "Late Open POs",
+                      width: 130,
+                      type: "number",
+                    },
+                  ]}
+                />
+              </Box>
+            )}
           </SectionCard>
         </>
       )}

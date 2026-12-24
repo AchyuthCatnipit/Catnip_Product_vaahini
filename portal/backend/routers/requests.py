@@ -17,12 +17,15 @@ from ..security import audit, get_current_user
 from ..services import scheduler
 from ..services.odoo_data import odoo
 
+from fastapi import Depends
+from ..permissions import allow
+
 PO_DIR = str(ROOT / "vaahini-po")
 if PO_DIR not in sys.path:
     sys.path.insert(0, PO_DIR)
 import po_library  # noqa: E402  (the same validation the UC1 bot uses)
 
-router = APIRouter(prefix="/api/requests", tags=["requests"])
+router = APIRouter(prefix="/api/requests", tags=["requests"], dependencies=[Depends(allow("requests.create"))])
 HEADERS = ["Request ID", "Department", "Requested By", "Product Code", "Product Name", "Quantity",
            "Preferred Supplier", "Required By", "Remarks"]
 REQUESTS_FILE = ROOT / "vaahini-po" / "input" / "purchase_requests.xlsx"

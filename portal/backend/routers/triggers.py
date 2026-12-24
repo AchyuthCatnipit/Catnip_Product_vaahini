@@ -3,7 +3,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..security import get_current_user
 from ..services import scheduler as svc
 
-router = APIRouter(prefix="/api/triggers", tags=["triggers"])
+from fastapi import Depends
+from ..permissions import allow
+
+router = APIRouter(prefix="/api/triggers", tags=["triggers"], dependencies=[Depends(allow("admin"))])
 
 
 def _check(tid):

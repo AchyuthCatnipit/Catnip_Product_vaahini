@@ -3,10 +3,11 @@ from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import Column, DateTime, Integer, String
 
 from .db import Base
 
-ROLES = ("super_admin",)   # later: procurement_manager, warehouse_supervisor, viewer
+ROLES = ("super_admin", "procurement_manager", "purchase_executive", "warehouse_supervisor", "requester", "management")   # later: procurement_manager, warehouse_supervisor, viewer
 
 
 class User(Base):
@@ -42,3 +43,12 @@ class PasswordReset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+class LoginAttempt(Base):
+    """One row per login attempt - used for account lockout and per-IP rate limiting."""
+    __tablename__ = "login_attempts"
+    id = Column(Integer, primary_key=True)
+    email = Column(String(200), index=True, nullable=False)
+    ip = Column(String(64), index=True, default="")
+    at = Column(DateTime, index=True, nullable=False)  # UTC
+    kind = Column(String(10), nullable=False)  # fail / ok / blocked / unlock

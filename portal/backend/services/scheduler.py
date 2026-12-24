@@ -126,7 +126,8 @@ def job_uc1_quotes():
     oldest = min(datetime.strptime(r["create_date"], "%Y-%m-%d %H:%M:%S") for r in sent)
     overdue = datetime.utcnow() - oldest > timedelta(hours=QUOTE_WAIT_HOURS)
     if len(extracted) < len(ids) and not overdue:
-        return f"Quotations {len(extracted)}/{len(ids)} in - waiting for the rest (max {QUOTE_WAIT_HOURS} h)"
+        left = max(1, QUOTE_WAIT_HOURS - int((datetime.utcnow() - oldest).total_seconds() // 3600))
+        return f"Quotations {len(extracted)}/{len(ids)} in - comparing the received quotes in {left} h if the rest don't reply"
     if sorted(extracted) == STATE.get("uc1_compared"):
         raise Skip("These quotations were already compared - waiting for new ones")
 

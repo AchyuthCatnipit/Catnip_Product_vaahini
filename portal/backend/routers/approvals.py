@@ -3,10 +3,11 @@ import subprocess
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from ..permissions import allow, can
 from ..security import get_current_user
 from ..services import approvals as svc
 
-router = APIRouter(prefix="/api/approvals", tags=["approvals"])
+router = APIRouter(prefix="/api/approvals", tags=["approvals"], dependencies=[Depends(allow("approvals.view"))])
 
 
 class Decision(BaseModel):
@@ -26,6 +27,8 @@ def list_approvals(refresh: bool = False, user=Depends(get_current_user)):
 
 @router.post("/tasks/{task_id}/done")
 def task_done(task_id: int, body: TaskDone, user=Depends(get_current_user)):
+    if not can(user, "tasks.done"):
+        raise HTTPException(403, "Your role cannot complete tasks")
     try:
         svc.complete_task(task_id, user, body.feedback.strip())
         return {"ok": True}
@@ -37,6 +40,8 @@ def task_done(task_id: int, body: TaskDone, user=Depends(get_current_user)):
 def decide(key: str, decision: str, body: Decision, user=Depends(get_current_user)):
     if key not in svc.FLOWS or decision not in ("approve", "reject"):
         raise HTTPException(404, "Unknown approval")
+    if not can(user, f"approve.{key}"):
+        raise HTTPException(403, "Your role cannot approve this")
     if decision == "reject" and not body.comment.strip():
         raise HTTPException(400, "Please give a reason for rejecting")
     try:

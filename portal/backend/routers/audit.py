@@ -9,8 +9,9 @@ from ..config import ROOT
 from ..db import get_db
 from ..models import AuditLog
 from ..security import require_role
-
-router = APIRouter(prefix="/api/audit", tags=["audit"])
+from fastapi import Depends
+from ..permissions import allow
+router = APIRouter(prefix="/api/audit", tags=["audit"], dependencies=[Depends(allow("admin"))])
 admin_only = require_role("super_admin")
 ACTIONS_FILE = ROOT / "logs" / "portal_actions.jsonl"
 

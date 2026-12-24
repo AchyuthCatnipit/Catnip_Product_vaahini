@@ -3,8 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..security import require_role
 from ..services import local_data, odoo_data
 
+from fastapi import Depends
+from ..permissions import allow
+
 router = APIRouter(prefix="/api/inventory", tags=["inventory"],
-                   dependencies=[Depends(require_role("super_admin"))])
+                   dependencies=[Depends(allow("inventory.view"))])
 
 
 @router.get("/stock")

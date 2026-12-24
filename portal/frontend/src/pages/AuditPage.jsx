@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import RefreshIcon from "@mui/icons-material/Refresh";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from '../components/AppGrid';
 import api, { errorText } from "../api";
 import { dt } from "../utils/format";
 import PageHeader from "../components/PageHeader";

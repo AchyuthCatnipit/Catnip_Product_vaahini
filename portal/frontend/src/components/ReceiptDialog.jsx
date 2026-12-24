@@ -16,7 +16,7 @@ import {
 import CloseIcon from "@mui/icons-material/Close";
 import AttachFileIcon from "@mui/icons-material/AttachFile";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from './AppGrid';
 import api, { errorText } from "../api";
 import { PickStatus } from "./Chips";
 import { History } from "./OrderDialog";

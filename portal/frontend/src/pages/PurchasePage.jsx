@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
+  Button,
   Card,
   Chip,
   Dialog,
@@ -19,16 +20,17 @@ import {
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
-import { DataGrid } from "@mui/x-data-grid";
+import AddIcon from "@mui/icons-material/Add";
+import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+import DataGrid from "../components/AppGrid";
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import OrderDialog from "../components/OrderDialog";
 import { PoStatus, ReceiptStatus, billingLabel } from "../components/Chips";
 import { d, dt, inr, num } from "../utils/format";
 import PageHeader from "../components/PageHeader";
-import { Button } from "@mui/material";
-import AddIcon from "@mui/icons-material/Add";
-import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
+import { useAuth } from "../auth/AuthContext";
+import { can } from "../auth/permissions";
 
 const TABS = [
   { key: "rfq", label: "Requests for Quotation" },
@@ -37,6 +39,7 @@ const TABS = [
   { key: "all", label: "All" },
   { key: "vendors", label: "Vendors" },
 ];
+const TAB_LABEL = Object.fromEntries(TABS.map((t) => [t.key, t.label]));
 
 const ORDER_COLUMNS = [
   { field: "reference", headerName: "Reference", width: 100 },
@@ -153,19 +156,23 @@ const ORDER_COLUMNS = [
 export default function PurchasePage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const tab = params.get("tab") || "po";
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(params.get("q") || "");
   const [rows, setRows] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState(null);
   const [vendor, setVendor] = useState(null);
+  const [elsewhere, setElsewhere] = useState(0); // matches in other tabs when this tab has none
+  const [reload, setReload] = useState(0); // bumped by the Refresh button
 
   useEffect(() => {
     const timer = setTimeout(async () => {
       setLoading(true);
       setError("");
+      setElsewhere(0);
       try {
         if (tab === "vendors") {
           const r = await api.get("/purchase/vendors");
@@ -178,6 +185,13 @@ export default function PurchasePage() {
             },
           });
           setRows(r.data);
+          // Nothing here? Look in every state so the user knows where it is.
+          if (search && tab !== "all" && r.data.length === 0) {
+            const all = await api.get("/purchase/orders", {
+              params: { search },
+            });
+            setElsewhere(all.data.length);
+          }
         }
       } catch (e) {
         setError(errorText(e));
@@ -186,15 +200,18 @@ export default function PurchasePage() {
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [tab, search]);
+  }, [tab, search, reload]);
 
   const total = rows.reduce((s, r) => s + r.total, 0);
+  const showInAll = () =>
+    setParams({ tab: "all", ...(search ? { q: search } : {}) });
 
   return (
     <Stack spacing={2}>
       <PageHeader
         title="Purchase"
         subtitle="RFQs, purchase orders and vendors - live from the ERP"
+        onRefresh={() => setReload((n) => n + 1)}
         actions={
           <Stack direction="row" spacing={1}>
             <Button
@@ -204,20 +221,27 @@ export default function PurchasePage() {
             >
               Vendor ranking
             </Button>
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => navigate("/purchase/new-request")}
-            >
-              New purchase request
-            </Button>
+            {can(user, "requests.create") && (
+              <Button
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={() => navigate("/purchase/new-request")}
+              >
+                New purchase request
+              </Button>
+            )}
           </Stack>
         }
       />
       <Card sx={{ px: 1 }}>
         <Tabs
           value={tab}
-          onChange={(_, v) => setParams({ tab: v })}
+          onChange={(_, v) =>
+            setParams({
+              tab: v,
+              ...(search && v !== "vendors" ? { q: search } : {}),
+            })
+          }
           variant="scrollable"
           textColor="primary"
           indicatorColor="primary"
@@ -266,6 +290,21 @@ export default function PurchasePage() {
               <b style={{ color: SANMAR.lime }}>{inr(total)}</b>
             </Typography>
           </Box>
+
+          {elsewhere > 0 && (
+            <Alert
+              severity="info"
+              action={
+                <Button color="inherit" size="small" onClick={showInAll}>
+                  Show in All
+                </Button>
+              }
+            >
+              "{search}" is not in {TAB_LABEL[tab]} - found {elsewhere} in other
+              tabs (for example Cancelled).
+            </Alert>
+          )}
+
           <Box sx={{ height: 620 }}>
             <DataGrid
               rows={rows}
@@ -314,10 +353,12 @@ export default function PurchasePage() {
         onClose={() => setVendor(null)}
         fullWidth
         maxWidth="sm"
-        PaperProps={{
-          sx: {
-            border: `1px solid ${SANMAR.border}`,
-            bgcolor: "background.default",
+        slotProps={{
+          paper: {
+            sx: {
+              border: `1px solid ${SANMAR.border}`,
+              bgcolor: "background.default",
+            },
           },
         }}
       >
@@ -346,7 +387,7 @@ export default function PurchasePage() {
                   justifyContent: "space-between",
                 }}
               >
-                <Typography fontWeight={600}>{s.product}</Typography>
+                <Typography sx={{ fontWeight: 600 }}>{s.product}</Typography>
                 <Typography>
                   {inr(s.price)} · {s.lead_days} days
                 </Typography>

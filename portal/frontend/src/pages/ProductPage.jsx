@@ -10,7 +10,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from '../components/AppGrid';
 import {
   CartesianGrid,
   Line,

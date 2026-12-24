@@ -126,6 +126,8 @@ const theme = createTheme({
           loadingOverlay: { variant: "skeleton", noRowsVariant: "skeleton" },
           baseSelect: { native: true },
           toolbar: {
+            // Search box always open on every table (searches all columns)
+            quickFilterProps: { defaultExpanded: true, debounceMs: 250 },
             csvOptions: {
               utf8WithBom: true,
               fileName: `VAAHINI-${new Date().toISOString().slice(0, 10)}`,

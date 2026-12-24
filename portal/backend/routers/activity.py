@@ -1,29 +1,30 @@
 from fastapi import APIRouter, Depends
 
-from ..security import require_role
-from ..services import local_data, odoo_data
+from ..permissions import allow
+from ..security import get_current_user
+from ..services import local_data, odoo_data, role_filter
 
-router = APIRouter(prefix="/api/activity", tags=["activity"],
-                   dependencies=[Depends(require_role("super_admin"))])
+router = APIRouter(prefix="/api/activity", tags=["activity"], dependencies=[Depends(allow("activity.view"))])
 
 
 @router.get("/feed")
-def feed(limit: int = 100):
-    """Everything the bot and Odoo did on purchase orders and receipts, newest first."""
-    return odoo_data.activity_feed(limit)
+def feed(limit: int = 100, user=Depends(get_current_user)):
+    """What the bot and Odoo did on POs and receipts, newest first - only the events this role works with."""
+    rows = odoo_data.activity_feed(max(limit * 3, 300))  # fetch more, then keep this role's events
+    return role_filter.feed(user, rows)[: limit * 3]
 
 
 @router.get("/tasks")
-def tasks():
-    """Approvals, escalations and reviews waiting for a person."""
-    return odoo_data.open_tasks()
+def tasks(user=Depends(get_current_user)):
+    """Tasks waiting for a person - only the task types this role handles."""
+    return role_filter.tasks(user, odoo_data.open_tasks())
 
 
-@router.get("/bot-runs")
+@router.get("/bot-runs", dependencies=[Depends(allow("admin"))])
 def runs():
     return local_data.bot_runs()
 
 
-@router.get("/ai-usage")
+@router.get("/ai-usage", dependencies=[Depends(allow("admin"))])
 def ai():
     return local_data.ai_usage()

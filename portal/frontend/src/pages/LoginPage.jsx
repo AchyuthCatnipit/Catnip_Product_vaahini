@@ -23,11 +23,20 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [notice] = useState(() => {
+    try {
+      const m = sessionStorage.getItem("vaahini.logoutReason");
+      sessionStorage.removeItem("vaahini.logoutReason");
+      return m || "";
+    } catch {
+      return "";
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
 
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) return <Navigate to="/" replace />;
 
   const submit = async (e) => {
     e.preventDefault();
@@ -74,7 +83,11 @@ export default function LoginPage() {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
             Procurement &amp; Inventory Automation
           </Typography>
-
+          {notice && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              {notice}
+            </Alert>
+          )}
           {error && (
             <Alert severity="error" sx={{ mb: 2 }}>
               {error}

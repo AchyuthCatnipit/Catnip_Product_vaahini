@@ -1,6 +1,14 @@
-import { Navigate, Route, Routes } from "react-router-dom";
-import { Box, CircularProgress } from "@mui/material";
+import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Stack,
+  Typography,
+} from "@mui/material";
+import LockIcon from "@mui/icons-material/Lock";
 import { useAuth } from "./auth/AuthContext";
+import { can, homeFor } from "./auth/permissions";
 import Layout from "./components/Layout";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
@@ -35,6 +43,42 @@ function Protected({ children }) {
   return user ? children : <Navigate to="/login" replace />;
 }
 
+function NoAccess() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  return (
+    <Stack
+      spacing={2}
+      sx={{ alignItems: "center", textAlign: "center", mt: 10 }}
+    >
+      <LockIcon sx={{ fontSize: 56, color: "text.secondary" }} />
+      <Typography variant="h5" sx={{ fontWeight: 700 }}>
+        No access
+      </Typography>
+      <Typography color="text.secondary">
+        Your role does not include this page. Ask a Super Admin if you need it.
+      </Typography>
+      <Button
+        variant="contained"
+        onClick={() => navigate(homeFor(user), { replace: true })}
+      >
+        Go to my start page
+      </Button>
+    </Stack>
+  );
+}
+
+// Show the page only if the user's role has the permission
+function Need({ perm, children }) {
+  const { user } = useAuth();
+  return can(user, perm) ? children : <NoAccess />;
+}
+
+function Home() {
+  const { user } = useAuth();
+  return <Navigate to={homeFor(user)} replace />;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -52,24 +96,129 @@ export default function App() {
           </Protected>
         }
       >
-        <Route index element={<Navigate to="/dashboard" replace />} />
-        <Route path="dashboard" element={<DashboardPage />} />
-        <Route path="purchase" element={<PurchasePage />} />
-        <Route path="purchase/order/:id" element={<PurchaseOrderPage />} />
-        <Route path="purchase/vendor/:id" element={<VendorPage />} />
-        <Route path="purchase/new-request" element={<NewRequestPage />} />
-        <Route path="inventory" element={<InventoryPage />} />
-        <Route path="inventory/receipt/:id" element={<ReceiptPage />} />
-        <Route path="inventory/product/:id" element={<ProductPage />} />
-        <Route path="activity" element={<ActivityPage />} />
-        <Route path="reports" element={<ReportsPage />} />
-        <Route path="triggers" element={<TriggersPage />} />
-        <Route path="users" element={<UsersPage />} />
-        <Route path="audit" element={<AuditPage />} />
+        <Route index element={<Home />} />
+        <Route
+          path="dashboard"
+          element={
+            <Need perm="dashboard.view">
+              <DashboardPage />
+            </Need>
+          }
+        />
+        <Route
+          path="purchase"
+          element={
+            <Need perm="purchase.view">
+              <PurchasePage />
+            </Need>
+          }
+        />
+        <Route
+          path="purchase/order/:id"
+          element={
+            <Need perm="purchase.view">
+              <PurchaseOrderPage />
+            </Need>
+          }
+        />
+        <Route
+          path="purchase/vendor-ranking"
+          element={
+            <Need perm="purchase.view">
+              <VendorRankingPage />
+            </Need>
+          }
+        />
+        <Route
+          path="purchase/vendor/:id"
+          element={
+            <Need perm="purchase.view">
+              <VendorPage />
+            </Need>
+          }
+        />
+        <Route
+          path="purchase/new-request"
+          element={
+            <Need perm="requests.create">
+              <NewRequestPage />
+            </Need>
+          }
+        />
+        <Route
+          path="inventory"
+          element={
+            <Need perm="inventory.view">
+              <InventoryPage />
+            </Need>
+          }
+        />
+        <Route
+          path="inventory/receipt/:id"
+          element={
+            <Need perm="inventory.view">
+              <ReceiptPage />
+            </Need>
+          }
+        />
+        <Route
+          path="inventory/product/:id"
+          element={
+            <Need perm="inventory.view">
+              <ProductPage />
+            </Need>
+          }
+        />
+        <Route
+          path="activity"
+          element={
+            <Need perm="activity.view">
+              <ActivityPage />
+            </Need>
+          }
+        />
+        <Route
+          path="reports"
+          element={
+            <Need perm="reports.view">
+              <ReportsPage />
+            </Need>
+          }
+        />
+        <Route
+          path="approvals-history"
+          element={
+            <Need perm="approvals.history">
+              <ApprovalsHistoryPage />
+            </Need>
+          }
+        />
+        <Route
+          path="triggers"
+          element={
+            <Need perm="admin">
+              <TriggersPage />
+            </Need>
+          }
+        />
+        <Route
+          path="users"
+          element={
+            <Need perm="admin">
+              <UsersPage />
+            </Need>
+          }
+        />
+        <Route
+          path="audit"
+          element={
+            <Need perm="admin">
+              <AuditPage />
+            </Need>
+          }
+        />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="change-password" element={<ChangePasswordPage />} />
-        <Route path="approvals-history" element={<ApprovalsHistoryPage />} />
-        <Route path="purchase/vendor-ranking" element={<VendorRankingPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

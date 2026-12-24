@@ -13,7 +13,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { DataGrid } from "@mui/x-data-grid";
+import DataGrid from "../components/AppGrid";
 import api, { errorText } from "../api";
 import { SANMAR } from "../theme";
 import { StatTile } from "../components/Section";
@@ -22,6 +22,8 @@ import ReceiptDialog from "../components/ReceiptDialog";
 import { d, dt, inr, inrShort, num } from "../utils/format";
 import PageHeader from "../components/PageHeader";
 import { UploadChallanButton } from "../components/ChallanUpload";
+import { useAuth } from "../auth/AuthContext";
+import { can } from "../auth/permissions";
 
 const TABS = [
   { key: "stock", label: "Stock Levels" },
@@ -309,6 +311,7 @@ const grid = { "& .MuiDataGrid-row": { cursor: "pointer" } };
 export default function InventoryPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const tab = params.get("tab") || "stock";
   const [data, setData] = useState({
     stock: [],
@@ -367,7 +370,7 @@ export default function InventoryPage() {
         title="Inventory"
         subtitle="Stock, goods receipts, late deliveries and delivery challans - live from the ERP"
         onRefresh={load}
-        actions={<UploadChallanButton />}
+        actions={can(user, "challan.upload") ? <UploadChallanButton /> : null}
       />
 
       <Box

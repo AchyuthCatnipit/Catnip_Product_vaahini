@@ -7,7 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..security import get_current_user
 from ..services.odoo_data import odoo
 
-router = APIRouter(prefix="/api/products", tags=["products"])
+from fastapi import Depends
+from ..permissions import allow
+
+router = APIRouter(prefix="/api/products", tags=["products"],dependencies=[Depends(allow("inventory.view"))])
 FMT = "%Y-%m-%d %H:%M:%S"
 IST = timedelta(hours=5, minutes=30)
 PO_STATE = {"draft": "RFQ", "sent": "RFQ Sent", "purchase": "Purchase Order"}

@@ -16,7 +16,10 @@ from ..db import get_db
 from ..security import audit, get_current_user
 from ..services import approvals, scheduler
 
-router = APIRouter(prefix="/api/challans", tags=["challans"])
+from fastapi import Depends
+from ..permissions import allow
+
+router = APIRouter(prefix="/api/challans", tags=["challans"], dependencies=[Depends(allow("challan.upload"))])
 DROP = ROOT / "vaahini-grn" / "input" / "drop"
 LOG = ROOT / "logs" / "challan_uploads.jsonl"
 MAX_BYTES = 10 * 1024 * 1024
