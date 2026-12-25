@@ -18,7 +18,6 @@ ROLE_LABELS = {
     "procurement_manager": "Procurement Manager",
     "purchase_executive": "Purchase Executive",
     "warehouse_supervisor": "Warehouse Supervisor (Gate & Stores)",
-    "requester": "Requester",
     "management": "Management / Finance",
 }
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

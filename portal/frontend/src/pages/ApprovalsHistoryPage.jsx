@@ -22,7 +22,12 @@ const TYPES = {
   uc2: "Goods receipts",
   task: "Tasks",
 };
-const DECISIONS = { all: "All", Approved: "Approved", Rejected: "Rejected" };
+const DECISIONS = {
+  all: "All",
+  Pending: "Pending",
+  Approved: "Approved",
+  Rejected: "Rejected",
+};
 const decisionColor = (d) =>
   d.startsWith("Approved")
     ? "success"
@@ -63,7 +68,10 @@ export default function ApprovalsHistoryPage() {
       ),
     [rows, type, decision],
   );
-  const decided = rows.filter((r) => r.flow !== "task");
+  const pendingCount = rows.filter((r) => r.decision === "Pending").length;
+  const decided = rows.filter(
+    (r) => r.flow !== "task" && r.decision !== "Pending",
+  );
   const rejected = decided.filter((r) =>
     r.decision.startsWith("Rejected"),
   ).length;
@@ -72,10 +80,10 @@ export default function ApprovalsHistoryPage() {
     .reduce((s, r) => s + (r.amount || 0), 0);
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={1.5}>
       <PageHeader
         title="Approvals History"
-        subtitle="Every approval, rejection and completed task - who, when and what"
+        subtitle="What is waiting and with whom, plus every approval, rejection and completed task"
         onRefresh={load}
       />
       {error && <Alert severity="error">{error}</Alert>}
@@ -84,7 +92,11 @@ export default function ApprovalsHistoryPage() {
         sx={{
           display: "grid",
           gap: 1.5,
-          gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
+          gridTemplateColumns: {
+            xs: "repeat(2, 1fr)",
+            md: "repeat(3, 1fr)",
+            lg: "repeat(6, 1fr)",
+          },
         }}
       >
         <StatTile label="Decisions" value={num(decided.length)} />
@@ -99,8 +111,15 @@ export default function ApprovalsHistoryPage() {
           tone={rejected ? "danger" : undefined}
         />
         <StatTile
+          label="Pending"
+          value={num(pendingCount)}
+          tone={pendingCount ? "warn" : "good"}
+          hint={pendingCount ? "click to show" : "nothing waiting"}
+          onClick={() => setDecision(pendingCount ? "Pending" : "all")}
+        />
+        <StatTile
           label="Tasks Done"
-          value={num(rows.length - decided.length)}
+          value={num(rows.filter((r) => r.flow === "task").length)}
         />
         <StatTile
           label="PO Value Approved"
@@ -145,6 +164,9 @@ export default function ApprovalsHistoryPage() {
         <Box sx={{ height: "calc(100vh - 360px)", minHeight: 420 }}>
           <DataGrid
             rows={shown}
+            getRowClassName={(p) =>
+              p.row.decision === "Pending" ? "row-pending" : ""
+            }
             loading={loading}
             density="compact"
             disableRowSelectionOnClick
@@ -155,6 +177,7 @@ export default function ApprovalsHistoryPage() {
             sx={{
               border: 0,
               "& .MuiDataGrid-cell": { py: 0.75, alignItems: "flex-start" },
+              "& .row-pending": { bgcolor: "rgba(255,176,32,0.07)" },
             }}
             columns={[
               {
@@ -187,9 +210,36 @@ export default function ApprovalsHistoryPage() {
                 ),
               },
               {
+                field: "pending_with",
+                headerName: "Pending",
+                width: 190,
+                renderCell: (p) =>
+                  p.row.decision === "Pending" ? (
+                    <Box>
+                      <Typography
+                        sx={{
+                          ...small,
+                          whiteSpace: "normal",
+                          fontWeight: 700,
+                          color: "warning.main",
+                        }}
+                      >
+                        With {p.row.pending_with}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {p.row.waiting}
+                      </Typography>
+                    </Box>
+                  ) : (
+                    <Typography sx={small} color="text.secondary">
+                      -
+                    </Typography>
+                  ),
+              },
+              {
                 field: "user",
-                headerName: "By",
-                width: 150,
+                headerName: "Approved / Rejected By",
+                width: 190,
                 renderCell: (p) => (
                   <Typography
                     sx={{
@@ -199,7 +249,7 @@ export default function ApprovalsHistoryPage() {
                     }}
                     title={p.row.user}
                   >
-                    {p.row.user}
+                    {p.row.user || "-"}
                   </Typography>
                 ),
               },

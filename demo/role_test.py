@@ -18,8 +18,7 @@ USERS = {
     "super_admin": "catnipadmin@gmail.com",
     "procurement_manager": "pm.test@vaahini.local",
     "purchase_executive": "pe.test@vaahini.local",
-    "warehouse_supervisor": "wh.test@vaahini.local",
-    "requester": "req.test@vaahini.local",
+    "warehouse_supervisor": "warehouse@gmail.com",
     "management": "mg.test@vaahini.local",
 }
 

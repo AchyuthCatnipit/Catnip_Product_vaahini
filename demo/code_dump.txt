@@ -1,0 +1,2405 @@
+===== portal\backend\models.py
+"""Portal tables."""
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import Column, DateTime, Integer, String
+
+from .db import Base
+
+ROLES = ("super_admin", "procurement_manager", "purchase_executive", "warehouse_supervisor", "requester", "management")   # later: procurement_manager, warehouse_supervisor, viewer
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(255))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(50), default="super_admin")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    last_login: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    phone: Mapped[str] = mapped_column(String(30), default="")
+    avatar: Mapped[str] = mapped_column(String(64), default="")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+    user_email: Mapped[str] = mapped_column(String(255))
+    action: Mapped[str] = mapped_column(String(100))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+
+    
+
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+class LoginAttempt(Base):
+    """One row per login attempt - used for account lockout and per-IP rate limiting."""
+    __tablename__ = "login_attempts"
+    id = Column(Integer, primary_key=True)
+    email = Column(String(200), index=True, nullable=False)
+    ip = Column(String(64), index=True, default="")
+    at = Column(DateTime, index=True, nullable=False)  # UTC
+    kind = Column(String(10), nullable=False)  # fail / ok / blocked / unlock
+===== portal\backend\permissions.py
+"""Who can do what. One place to change a role's rights. Super Admin can always do everything."""
+from fastapi import Depends, HTTPException, status
+
+from .models import User
+from .security import get_current_user
+
+PM, PE, WH, RQ, MG = "procurement_manager", "purchase_executive", "warehouse_supervisor", "requester", "management"
+
+PERMS = {
+    "dashboard.view": {PM, PE, WH, MG},
+    "purchase.view": {PM, PE, WH, MG},
+    "requests.create": {PM, PE, RQ},
+    "inventory.view": {PM, PE, WH, MG},
+    "challan.upload": {PM, WH},
+    "approve.uc1": {PM, MG},
+    "approve.uc2": {PM, WH},
+    "approve.lowstock": {PM},
+    "tasks.done": {PM, PE, WH},
+    "activity.view": {PM, PE, WH, MG},
+    "reports.view": {PM, MG},
+    "approvals.history": {PM, MG},
+    "approvals.view": {PM, PE, WH, MG},
+    "notify.purchase": {PM, PE},          # RFQs, quotes, reminders, escalations, tasks
+    "notify.approval": {PM, MG},          # supplier comparison ready / approved / rejected
+    "notify.po": {PM, PE, MG, WH},        # PO confirmed (warehouse: goods are coming)
+    "notify.warehouse": {PM, WH},         # challans, goods received, backorders
+    "notify.stock": {PM, WH},             # low stock, reorders   # see the approval centre / tasks
+    "admin": set(),                      # triggers, users, audit: Super Admin only
+}
+
+
+def can(user: User, perm: str) -> bool:
+    return user.role == "super_admin" or user.role in PERMS.get(perm, set())
+
+
+def permissions_for(role: str) -> list[str]:
+    return sorted(PERMS) if role == "super_admin" else sorted(p for p, roles in PERMS.items() if role in roles)
+
+
+def allow(perm: str):
+    """FastAPI dependency: the logged-in user must have this permission."""
+    def checker(user: User = Depends(get_current_user)) -> User:
+        if not can(user, perm):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role does not have access to this")
+        return user
+    return checker
+===== portal\backend\routers\approval_history.py
+from fastapi import APIRouter, Depends
+
+from ..security import get_current_user
+from ..services import history
+
+from fastapi import Depends
+from ..permissions import allow
+
+router = APIRouter(prefix="/api/approval-history", tags=["approval-history"], dependencies=[Depends(allow("approvals.history"))])
+
+
+@router.get("")
+def approval_history(user=Depends(get_current_user)):
+    return history.history()
+===== portal\backend\services\history.py
+"""Approvals history: every approval / rejection / task with a snapshot of what was decided."""
+import json
+from datetime import datetime, timedelta
+
+from ..config import ROOT
+from .odoo_data import odoo
+
+ACTIONS = ROOT / "logs" / "portal_actions.jsonl"
+DETAILS = ROOT / "logs" / "approval_details.jsonl"
+FILES = {"uc1": ROOT / "vaahini-po" / "output" / "approval_decision.json",
+         "uc2": ROOT / "vaahini-grn" / "output" / "receipt_results.json"}
+TYPE = {"uc1": "PO approval", "uc2": "Goods receipt", "task": "Task", "lowstock": "Low-stock reorder"}
+IST = timedelta(hours=5, minutes=30)
+FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def _jsonl(path):
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+def _dt(text):
+    try:
+        return datetime.fromisoformat(str(text)[:19])
+    except (TypeError, ValueError):
+        return None
+
+
+def _summary(flow, data):
+    if flow == "uc1":
+        sel = data.get("selection") or []
+        return {"items": [f"{s.get('product', '')} × {float(s.get('qty') or 0):g} → {s.get('vendor', '')} "
+                          f"({s.get('rfq', '')}) Rs {float(s.get('total_incl_gst') or 0):,.2f}" for s in sel],
+                "pos": sorted({s["rfq"] for s in sel if s.get("rfq")}),
+                "vendors": sorted({s["vendor"] for s in sel if s.get("vendor")}),
+                "amount": data.get("grand_total")}
+    res = data.get("results") or []
+    items = []
+    for r in res:
+        t = f"{r.get('challan_no', '')} → {r.get('po', '')} · {r.get('receipt', '-')} · {r.get('result', '')}"
+        if r.get("backorder") not in (None, "", "-"):
+            t += f" · backorder {r['backorder']}"
+        items.append(t)
+    stock = data.get("stock_after") or {}
+    if stock:
+        items.append("Stock after: " + ", ".join(f"{k} {float(v):g}" for k, v in stock.items()))
+    return {"items": items, "pos": sorted({r["po"] for r in res if r.get("po")}), "vendors": [], "amount": None}
+
+
+def snapshot(key):
+    """Call right after a UC1 / UC2 decision: keep a permanent copy of what was decided."""
+    path = FILES.get(key)
+    if not path or not path.exists():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return
+    at = _dt(data.get("at"))
+    if not at or abs((datetime.now() - at).total_seconds()) > 600:
+        return  # file is from an older decision
+    DETAILS.parent.mkdir(exist_ok=True)
+    with DETAILS.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"flow": key, "at": data.get("at"), **_summary(key, data)}) + "\n")
+
+
+def _from_odoo(flow, at):
+    """Older decisions without a snapshot: what the ERP shows was confirmed / received at that moment."""
+    try:
+        start = (at - IST - timedelta(minutes=3)).strftime(FMT)
+        end = (at - IST + timedelta(minutes=3)).strftime(FMT)
+        o = odoo()
+        if flow == "uc1":
+            pos = o.search_read("purchase.order", [["state", "in", ["purchase", "done"]],
+                                                   ["date_approve", ">=", start], ["date_approve", "<=", end]],
+                                ["name", "partner_id", "amount_total"])
+            return {"items": [f"{p['name']} · {p['partner_id'][1]} · Rs {p['amount_total']:,.2f}" for p in pos],
+                    "pos": [p["name"] for p in pos], "vendors": sorted({p["partner_id"][1] for p in pos}),
+                    "amount": round(sum(p["amount_total"] for p in pos), 2) if pos else None}
+        picks = o.search_read("stock.picking", [["picking_type_code", "=", "incoming"], ["state", "=", "done"],
+                                                ["date_done", ">=", start], ["date_done", "<=", end]],
+                              ["name", "origin", "partner_id"])
+        return {"items": [f"{k['name']} · {k.get('origin') or '-'} · {k['partner_id'][1] if k['partner_id'] else ''}" for k in picks],
+                "pos": sorted({k["origin"] for k in picks if k.get("origin")}), "vendors": [], "amount": None}
+    except Exception:
+        return {}
+
+
+def history(limit=300):
+    actions = _jsonl(ACTIONS)[-limit:]
+    details = _jsonl(DETAILS)
+    rows = []
+    for i, a in enumerate(actions):
+        flow = a.get("flow", "")
+        at = _dt(a.get("at"))
+        row = {"id": i, "at": a.get("at"), "user": a.get("user", ""), "flow": flow, "type": TYPE.get(flow, flow),
+               "workflow": a.get("workflow") or "", "comment": a.get("comment") or a.get("feedback") or "",
+               "items": [], "pos": [], "vendors": [], "amount": None, "source": ""}
+        if flow == "task":
+            row["decision"] = "Done"
+            row["items"] = [a.get("task", "")]
+        else:
+            d = a.get("decision", "")
+            row["decision"] = {"approve": "Approved", "reject": "Rejected", "approve-level1": "Approved (step 1 of 2)"}.get(d, str(d).capitalize())
+            if a.get("ok") is False:
+                row["decision"] += " (failed)"
+            snap = next((x for x in details if x.get("flow") == flow and at and _dt(x.get("at"))
+                         and abs((_dt(x["at"]) - at).total_seconds()) <= 180), None)
+            if snap:
+                row.update(items=list(snap.get("items", [])), pos=snap.get("pos", []),
+                           vendors=snap.get("vendors", []), amount=snap.get("amount"), source="snapshot")
+            elif at and row["decision"] == "Approved":
+                row.update(_from_odoo(flow, at))
+                row["source"] = "erp"
+            if a.get("rejects"):
+                row["items"].append("Rejected challans: " + ", ".join(map(str, a["rejects"])))
+            if a.get("adjustments"):
+                row["items"].append("Quantity changes: " + ", ".join(map(str, a["adjustments"])))
+        rows.append(row)
+
+    names = sorted({n for r in rows for n in r["pos"]})
+    ids = {p["name"]: p["id"] for p in odoo().search_read("purchase.order", [["name", "in", names]], ["name"])} if names else {}
+    for r in rows:
+        r["po_links"] = [{"name": n, "id": ids.get(n)} for n in r["pos"]]
+    rows.reverse()
+    return rows
+===== portal\backend\services\role_filter.py
+"""What each role sees on the Activity page: tasks by type, feed events by area. Super Admin and PM see everything."""
+import re
+
+ALL = {"super_admin", "procurement_manager"}
+
+# ---------- tasks ----------
+def task_type(t):
+    text = f"{t.get('task', '')} {t.get('note', '')}"
+    if re.search(r"Approve supplier selection", text, re.I):
+        return "po_approval"
+    if re.search(r"Confirm goods receipt|challan", text, re.I) or t.get("res_model") == "stock.picking":
+        return "receipt"
+    if re.search(r"replenishment|below minimum|low[- ]stock", text, re.I):
+        return "low_stock"
+    if re.search(r"Escalation", text, re.I):
+        return "escalation"
+    return "purchase"
+
+
+TASKS_FOR = {
+    "purchase_executive": {"escalation", "purchase"},
+    "warehouse_supervisor": {"receipt", "low_stock"},
+    "management": {"escalation", "po_approval"},
+    "requester": set(),
+}
+
+
+def tasks(user, rows):
+    if user.role in ALL:
+        return rows
+    allowed = TASKS_FOR.get(user.role, set())
+    return [t for t in rows if task_type(t) in allowed]
+
+
+# ---------- feed ----------
+def event_area(f):
+    text = re.sub(r"<[^>]+>", " ", f.get("text") or "")
+    if re.search(r"comparison ready|selection APPROVED|selection REJECTED", text, re.I):
+        return "approval"
+    if re.search(r"Purchase Order confirmed", text, re.I):
+        return "po_confirmed"
+    if re.search(r"Escalation", text, re.I):
+        return "escalation"
+    if re.search(r"below minimum|replenishment|Low-stock", text, re.I):
+        return "stock"
+    if f.get("kind") == "Receipt" or re.search(r"received at gate|Goods received|backorder|challan", text, re.I):
+        return "receipt"
+    return "purchase"
+
+
+FEED_FOR = {
+    "purchase_executive": {"purchase", "approval", "po_confirmed", "escalation"},
+    "warehouse_supervisor": {"receipt", "stock", "po_confirmed"},
+    "management": {"approval", "po_confirmed", "escalation"},
+    "requester": set(),
+}
+
+
+def feed(user, rows):
+    if user.role in ALL:
+        return rows
+    allowed = FEED_FOR.get(user.role, set())
+    return [f for f in rows if event_area(f) in allowed]
+===== portal\backend\routers\purchase.py
+from fastapi import APIRouter, Depends, HTTPException
+
+from portal.backend.permissions import allow
+
+from ..security import require_role
+from ..services import odoo_data
+from fastapi import Depends
+from ..permissions import allow
+
+router = APIRouter(prefix="/api/purchase", tags=["purchase"],
+                   dependencies=[Depends(allow("purchase.view"))])
+
+
+@router.get("/orders")
+def orders(state: str | None = None, search: str | None = None):
+    """state: rfq | po | cancel (empty = all)"""
+    return odoo_data.list_orders(state, search)
+
+
+@router.get("/orders/{po_id}")
+def order(po_id: int):
+    data = odoo_data.order_detail(po_id)
+    if not data:
+        raise HTTPException(404, "Purchase order not found")
+    return data
+
+
+@router.get("/vendors")
+def vendors():
+    return odoo_data.vendors()
+===== portal\frontend\src\components\Layout.jsx
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  AppBar,
+  Avatar,
+  Box,
+  ButtonBase,
+  Chip,
+  Divider,
+  Drawer,
+  IconButton,
+  List,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  ListSubheader,
+  Menu,
+  MenuItem,
+  Toolbar,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+import { useTheme } from "@mui/material/styles";
+import MenuIcon from "@mui/icons-material/Menu";
+import MenuOpenIcon from "@mui/icons-material/MenuOpen";
+import DashboardIcon from "@mui/icons-material/Dashboard";
+import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
+import InventoryIcon from "@mui/icons-material/Inventory2";
+import TimelineIcon from "@mui/icons-material/Timeline";
+import ScheduleIcon from "@mui/icons-material/Schedule";
+import PeopleIcon from "@mui/icons-material/People";
+import HistoryIcon from "@mui/icons-material/History";
+import PersonIcon from "@mui/icons-material/Person";
+import LockResetIcon from "@mui/icons-material/LockReset";
+import LogoutIcon from "@mui/icons-material/Logout";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import AssessmentIcon from "@mui/icons-material/Assessment";
+import TaskAltIcon from "@mui/icons-material/TaskAlt";
+import AddShoppingCartIcon from "@mui/icons-material/AddShoppingCart";
+import { useAuth } from "../auth/AuthContext";
+import { can } from "../auth/permissions";
+import { SANMAR } from "../theme";
+import api from "../api";
+import Logo from "./Logo";
+import ApprovalCenter from "./ApprovalCenter";
+import NotificationBell from "./NotificationBell";
+import HelpCenter from "./HelpCenter";
+import IdleTimer from "./IdleTimer";
+import ErrorBoundary from "./ErrorBoundary";
+
+const FULL = 240;
+const MINI = 72;
+const HEADER = 88;
+
+// perm: permission needed to see the item (none = everyone). Super Admin sees everything.
+// hideIf: hide the item when the user ALSO has this permission (e.g. New Request is a button on the Purchase page)
+const SECTIONS = [
+  {
+    title: "Operations",
+    items: [
+      {
+        to: "/dashboard",
+        label: "Dashboard",
+        icon: <DashboardIcon />,
+        perm: "dashboard.view",
+      },
+      {
+        to: "/purchase/new-request",
+        label: "New Request",
+        icon: <AddShoppingCartIcon />,
+        perm: "requests.create",
+        hideIf: "purchase.view",
+      },
+      {
+        to: "/purchase",
+        label: "Purchase",
+        icon: <ShoppingCartIcon />,
+        perm: "purchase.view",
+      },
+      {
+        to: "/inventory",
+        label: "Inventory",
+        icon: <InventoryIcon />,
+        perm: "inventory.view",
+      },
+      {
+        to: "/activity",
+        label: "Activity",
+        icon: <TimelineIcon />,
+        perm: "activity.view",
+      },
+      {
+        to: "/reports",
+        label: "Reports",
+        icon: <AssessmentIcon />,
+        perm: "reports.view",
+      },
+      {
+        to: "/approvals-history",
+        label: "Approvals History",
+        icon: <TaskAltIcon />,
+        perm: "approvals.history",
+      },
+    ],
+  },
+  {
+    title: "Automation",
+    items: [
+      {
+        to: "/triggers",
+        label: "Triggers",
+        icon: <ScheduleIcon />,
+        perm: "admin",
+      },
+    ],
+  },
+  {
+    title: "Admin",
+    items: [
+      { to: "/users", label: "Users", icon: <PeopleIcon />, perm: "admin" },
+      {
+        to: "/audit",
+        label: "Audit Log",
+        icon: <HistoryIcon />,
+        perm: "admin",
+      },
+    ],
+  },
+];
+
+const ROLE_LABELS = {
+  super_admin: "Super Admin",
+  procurement_manager: "Procurement Manager",
+  purchase_executive: "Purchase Executive",
+  warehouse_supervisor: "Warehouse Supervisor",
+  requester: "Requester",
+  management: "Management / Finance",
+};
+
+const initials = (name = "") =>
+  name
+    .split(/\s+|_/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("") || "?";
+
+const canSee = (item, user) =>
+  can(user, item.perm) && !(item.hideIf && can(user, item.hideIf));
+
+function readCompact() {
+  try {
+    return localStorage.getItem("vaahini.sidebar") === "compact";
+  } catch {
+    return false;
+  }
+}
+
+function saveCompact(value) {
+  try {
+    localStorage.setItem("vaahini.sidebar", value ? "compact" : "full");
+  } catch {
+    /* storage not available - ignore */
+  }
+}
+
+function UserMenu({ user, onLogout }) {
+  const navigate = useNavigate();
+  const [anchor, setAnchor] = useState(null);
+  const [me, setMe] = useState(null);
+
+  useEffect(() => {
+    const load = () =>
+      api
+        .get("/profile")
+        .then((r) => setMe(r.data))
+        .catch(() => {});
+    load();
+    window.addEventListener("vaahini:profile-updated", load);
+    return () => window.removeEventListener("vaahini:profile-updated", load);
+  }, []);
+
+  const u = me || user || {};
+  const role = u.role_label || ROLE_LABELS[u.role] || "";
+  const go = (path) => {
+    setAnchor(null);
+    navigate(path);
+  };
+  const avatar = (size) => (
+    <Avatar
+      src={u.avatar_url || undefined}
+      sx={{
+        width: size,
+        height: size,
+        bgcolor: SANMAR.lime,
+        color: "#111",
+        fontWeight: 800,
+        fontSize: size / 2.6,
+      }}
+    >
+      {initials(u.full_name)}
+    </Avatar>
+  );
+
+  return (
+    <>
+      <Tooltip title="Account">
+        <ButtonBase
+          onClick={(e) => setAnchor(e.currentTarget)}
+          sx={{
+            borderRadius: 8,
+            px: { xs: 0.5, sm: 1 },
+            py: 0.5,
+            gap: 1.2,
+            border: `1px solid ${SANMAR.border}`,
+          }}
+        >
+          {avatar(42)}
+          <Box sx={{ textAlign: "left", display: { xs: "none", lg: "block" } }}>
+            <Typography sx={{ fontWeight: 700, lineHeight: 1.1 }}>
+              {u.full_name}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {role}
+            </Typography>
+          </Box>
+          <KeyboardArrowDownIcon
+            sx={{
+              color: "text.secondary",
+              display: { xs: "none", sm: "block" },
+            }}
+          />
+        </ButtonBase>
+      </Tooltip>
+
+      <Menu
+        anchorEl={anchor}
+        open={!!anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{
+          paper: {
+            sx: {
+              mt: 1,
+              minWidth: 280,
+              border: `1px solid ${SANMAR.border}`,
+              bgcolor: "background.default",
+            },
+          },
+        }}
+      >
+        <Box
+          sx={{
+            px: 2,
+            py: 1.5,
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+          }}
+        >
+          {avatar(52)}
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontWeight: 700 }} noWrap>
+              {u.full_name}
+            </Typography>
+            <Typography variant="body2" color="text.secondary" noWrap>
+              {u.email}
+            </Typography>
+            <Chip
+              size="small"
+              color="primary"
+              variant="outlined"
+              label={role}
+              sx={{ mt: 0.5 }}
+            />
+          </Box>
+        </Box>
+        <Divider />
+        <MenuItem onClick={() => go("/profile")} sx={{ py: 1.2 }}>
+          <ListItemIcon>
+            <PersonIcon fontSize="small" />
+          </ListItemIcon>
+          My Profile
+        </MenuItem>
+        <MenuItem onClick={() => go("/change-password")} sx={{ py: 1.2 }}>
+          <ListItemIcon>
+            <LockResetIcon fontSize="small" />
+          </ListItemIcon>
+          Change Password
+        </MenuItem>
+        <Divider />
+        <MenuItem
+          onClick={() => {
+            setAnchor(null);
+            onLogout();
+          }}
+          sx={{ py: 1.2, color: "error.main" }}
+        >
+          <ListItemIcon>
+            <LogoutIcon fontSize="small" sx={{ color: "error.main" }} />
+          </ListItemIcon>
+          Logout
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+function SideMenu({ compact, onNavigate }) {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  const items = (section) => section.items.filter((it) => canSee(it, user));
+  // Highlight the most specific match (so /purchase/new-request does not also light up Purchase)
+  const allVisible = SECTIONS.flatMap(items);
+  const active = allVisible
+    .filter((m) => pathname === m.to || pathname.startsWith(`${m.to}/`))
+    .sort((a, b) => b.to.length - a.to.length)[0]?.to;
+
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: `calc(100vh - ${HEADER}px)`,
+      }}
+    >
+      <Box
+        sx={{
+          flexGrow: 1,
+          overflowY: "auto",
+          overflowX: "hidden",
+          pt: 1,
+          scrollbarWidth: "thin",
+          scrollbarColor: `${SANMAR.border} transparent`,
+        }}
+      >
+        {SECTIONS.map((section, i) => {
+          const list = items(section);
+          if (!list.length) return null;
+          return (
+            <List
+              key={section.title}
+              disablePadding
+              subheader={
+                compact ? (
+                  i > 0 ? (
+                    <Divider sx={{ my: 1, mx: 1.5 }} />
+                  ) : null
+                ) : (
+                  <ListSubheader
+                    disableSticky
+                    sx={{
+                      bgcolor: "transparent",
+                      color: "text.secondary",
+                      fontSize: "0.75rem",
+                      fontWeight: 800,
+                      letterSpacing: 1.5,
+                      lineHeight: "32px",
+                      mt: i > 0 ? 0.5 : 0,
+                    }}
+                  >
+                    {section.title.toUpperCase()}
+                  </ListSubheader>
+                )
+              }
+            >
+              {list.map((m) => {
+                const button = (
+                  <ListItemButton
+                    key={m.to}
+                    component={NavLink}
+                    to={m.to}
+                    end
+                    onClick={onNavigate}
+                    selected={active === m.to}
+                    sx={{
+                      mx: 1,
+                      my: 0.25,
+                      py: 0.75,
+                      borderRadius: 2,
+                      minHeight: 44,
+                      justifyContent: compact ? "center" : "flex-start",
+                      px: compact ? 0 : 2,
+                    }}
+                  >
+                    <ListItemIcon
+                      sx={{
+                        minWidth: compact ? 0 : 44,
+                        justifyContent: "center",
+                      }}
+                    >
+                      {m.icon}
+                    </ListItemIcon>
+                    {!compact && (
+                      <ListItemText
+                        primary={m.label}
+                        slotProps={{
+                          primary: {
+                            sx: { fontWeight: 600, fontSize: "1.05rem" },
+                          },
+                        }}
+                      />
+                    )}
+                  </ListItemButton>
+                );
+                return compact ? (
+                  <Tooltip key={m.to} title={m.label} placement="right" arrow>
+                    {button}
+                  </Tooltip>
+                ) : (
+                  button
+                );
+              })}
+            </List>
+          );
+        })}
+      </Box>
+      {!compact && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ p: 2, borderTop: `1px solid ${SANMAR.border}` }}
+        >
+          VAAHINI v1.0 · Procurement &amp; Inventory
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+export default function Layout() {
+  const theme = useTheme();
+  const small = useMediaQuery(theme.breakpoints.down("md")); // below ~900px: slide-in menu
+  const [compact, setCompact] = useState(readCompact);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const { user, logout } = useAuth();
+  const { pathname } = useLocation();
+  const width = compact ? MINI : FULL;
+  const today = new Date().toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
+  const toggle = () => {
+    if (small) {
+      setMobileOpen(true);
+      return;
+    }
+    setCompact(!compact);
+    saveCompact(!compact);
+  };
+
+  return (
+    <Box sx={{ display: "flex" }}>
+      <AppBar position="fixed" sx={{ zIndex: (t) => t.zIndex.drawer + 1 }}>
+        <Toolbar
+          sx={{
+            minHeight: HEADER,
+            gap: { xs: 1, sm: 2 },
+            px: { xs: 1, sm: 2 },
+          }}
+        >
+          <Tooltip
+            title={
+              small ? "Open menu" : compact ? "Expand menu" : "Collapse menu"
+            }
+          >
+            <IconButton color="inherit" edge="start" onClick={toggle}>
+              {small || compact ? <MenuIcon /> : <MenuOpenIcon />}
+            </IconButton>
+          </Tooltip>
+          <Box sx={{ display: { xs: "none", sm: "block" } }}>
+            <Logo />
+          </Box>
+          <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+            <Typography
+              variant="h5"
+              noWrap
+              sx={{
+                letterSpacing: 1,
+                lineHeight: 1.1,
+                fontSize: { xs: "1.25rem", sm: "1.5rem" },
+              }}
+            >
+              VAAHINI
+            </Typography>
+            <Typography
+              color="text.secondary"
+              noWrap
+              sx={{ display: { xs: "none", md: "block" } }}
+            >
+              Procurement &amp; Inventory Automation
+            </Typography>
+          </Box>
+          <Typography
+            color="text.secondary"
+            sx={{ display: { xs: "none", lg: "block" } }}
+          >
+            {today}
+          </Typography>
+          <NotificationBell />
+          <HelpCenter />
+          <IdleTimer />
+          {can(user, "approvals.view") && <ApprovalCenter />}
+          <UserMenu user={user} onLogout={logout} />
+        </Toolbar>
+      </AppBar>
+
+      {small ? (
+        <Drawer
+          variant="temporary"
+          open={mobileOpen}
+          onClose={() => setMobileOpen(false)}
+          ModalProps={{ keepMounted: true }}
+          sx={{
+            "& .MuiDrawer-paper": { width: FULL, boxSizing: "border-box" },
+          }}
+        >
+          <Toolbar sx={{ minHeight: HEADER }} />
+          <SideMenu compact={false} onNavigate={() => setMobileOpen(false)} />
+        </Drawer>
+      ) : (
+        <Drawer
+          variant="permanent"
+          sx={{
+            width,
+            flexShrink: 0,
+            transition: "width .2s",
+            "& .MuiDrawer-paper": {
+              width,
+              boxSizing: "border-box",
+              overflowX: "hidden",
+              transition: "width .2s",
+            },
+          }}
+        >
+          <Toolbar sx={{ minHeight: HEADER }} />
+          <SideMenu compact={compact} />
+        </Drawer>
+      )}
+
+      <Box
+        component="main"
+        sx={{
+          flexGrow: 1,
+          p: { xs: 1.5, sm: 2, md: 3 },
+          minWidth: 0,
+          bgcolor: "background.default",
+          minHeight: "100vh",
+        }}
+      >
+        <Toolbar sx={{ minHeight: HEADER }} />
+        <ErrorBoundary key={pathname}>
+          <Outlet />
+        </ErrorBoundary>
+      </Box>
+    </Box>
+  );
+}
+===== portal\frontend\src\components\Section.jsx
+import { Box, Card, Typography } from "@mui/material";
+import { SANMAR } from "../theme";
+
+// Compact card with a thin header line (title left, optional action right)
+export function SectionCard({ title, action, children, sx }) {
+  return (
+    <Card
+      sx={{
+        overflow: "hidden",
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        ...sx,
+      }}
+    >
+      {(title || action) && (
+        <Box
+          sx={{
+            px: 2,
+            py: 1,
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            borderBottom: `1px solid ${SANMAR.border}`,
+            minHeight: 44,
+          }}
+        >
+          <Box
+            sx={{
+              width: 4,
+              height: 16,
+              borderRadius: 1,
+              bgcolor: "success.main",
+              flexShrink: 0,
+            }}
+          />
+          <Typography sx={{ fontWeight: 700, fontSize: "1rem", flexGrow: 1 }}>
+            {title}
+          </Typography>
+          {action}
+        </Box>
+      )}
+      <Box
+        sx={{
+          p: 1.5,
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.5,
+          flexGrow: 1,
+          minHeight: 0,
+        }}
+      >
+        {children}
+      </Box>
+    </Card>
+  );
+}
+
+const TONE = { good: SANMAR.green, warn: "#FFB020", danger: "#FF5A5A" };
+
+// Compact KPI tile: small label on top, number below, coloured accent on the left
+export function StatTile({ label, value, tone, hint, onClick }) {
+  const colour = TONE[tone];
+  return (
+    <Box
+      onClick={onClick}
+      sx={{
+        position: "relative",
+        border: `1px solid ${SANMAR.border}`,
+        borderRadius: 2,
+        bgcolor: "background.paper",
+        pl: 2,
+        pr: 1.5,
+        py: 1.25,
+        minHeight: 72,
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+        overflow: "hidden",
+        cursor: onClick ? "pointer" : "default",
+        transition: "border-color .15s, transform .15s",
+        "&:hover": onClick
+          ? { borderColor: SANMAR.green, transform: "translateY(-1px)" }
+          : {},
+        "&::before": {
+          content: '""',
+          position: "absolute",
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: 3,
+          bgcolor: colour || SANMAR.border,
+        },
+      }}
+    >
+      <Typography
+        variant="caption"
+        sx={{
+          color: "text.secondary",
+          fontWeight: 600,
+          letterSpacing: 0.3,
+          textTransform: "uppercase",
+          lineHeight: 1.3,
+        }}
+        noWrap
+        title={typeof label === "string" ? label : undefined}
+      >
+        {label}
+      </Typography>
+      <Typography
+        sx={{
+          fontSize: "1.45rem",
+          fontWeight: 800,
+          lineHeight: 1.25,
+          color: colour || "text.primary",
+        }}
+        noWrap
+        title={typeof value === "string" ? value : undefined}
+      >
+        {value}
+      </Typography>
+      {hint && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          noWrap
+          sx={{ lineHeight: 1.3 }}
+        >
+          {hint}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+===== portal\frontend\src\auth\permissions.js
+// Permissions come from the server (/api/auth/me). Super Admin can do everything.
+export const can = (user, perm) =>
+  !!user &&
+  (!perm ||
+    user.role === "super_admin" ||
+    (user.permissions || []).includes(perm));
+
+// Where each role starts after login
+export const homeFor = (user) =>
+  can(user, "dashboard.view")
+    ? "/dashboard"
+    : can(user, "requests.create")
+      ? "/purchase/new-request"
+      : "/profile";
+===== portal\frontend\src\pages\ApprovalsHistoryPage.jsx
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Alert,
+  Box,
+  Chip,
+  Stack,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import DataGrid from "../components/AppGrid";
+import api, { errorText } from "../api";
+import PageHeader from "../components/PageHeader";
+import { SectionCard, StatTile } from "../components/Section";
+import { dt, inr, inrShort, num } from "../utils/format";
+
+const TYPES = {
+  all: "All",
+  uc1: "PO approvals",
+  uc2: "Goods receipts",
+  task: "Tasks",
+};
+const DECISIONS = { all: "All", Approved: "Approved", Rejected: "Rejected" };
+const decisionColor = (d) =>
+  d.startsWith("Approved")
+    ? "success"
+    : d.startsWith("Rejected")
+      ? "error"
+      : "default";
+const small = { fontSize: "0.85rem", lineHeight: 1.4 };
+
+export default function ApprovalsHistoryPage() {
+  const navigate = useNavigate();
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [type, setType] = useState("all");
+  const [decision, setDecision] = useState("all");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setRows((await api.get("/approval-history")).data);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const shown = useMemo(
+    () =>
+      rows.filter(
+        (r) =>
+          (type === "all" || r.flow === type) &&
+          (decision === "all" || r.decision.startsWith(decision)),
+      ),
+    [rows, type, decision],
+  );
+  const decided = rows.filter((r) => r.flow !== "task");
+  const rejected = decided.filter((r) =>
+    r.decision.startsWith("Rejected"),
+  ).length;
+  const approvedAmount = rows
+    .filter((r) => r.flow === "uc1" && r.decision === "Approved")
+    .reduce((s, r) => s + (r.amount || 0), 0);
+
+  return (
+    <Stack spacing={2}>
+      <PageHeader
+        title="Approvals History"
+        subtitle="Every approval, rejection and completed task - who, when and what"
+        onRefresh={load}
+      />
+      {error && <Alert severity="error">{error}</Alert>}
+
+      <Box
+        sx={{
+          display: "grid",
+          gap: 1.5,
+          gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
+        }}
+      >
+        <StatTile label="Decisions" value={num(decided.length)} />
+        <StatTile
+          label="Approved"
+          value={num(decided.filter((r) => r.decision === "Approved").length)}
+          tone="good"
+        />
+        <StatTile
+          label="Rejected"
+          value={num(rejected)}
+          tone={rejected ? "danger" : undefined}
+        />
+        <StatTile
+          label="Tasks Done"
+          value={num(rows.length - decided.length)}
+        />
+        <StatTile
+          label="PO Value Approved"
+          value={inrShort(approvedAmount)}
+          hint="incl. GST"
+        />
+      </Box>
+
+      <SectionCard
+        title="History"
+        action={
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              color="primary"
+              value={type}
+              onChange={(_, v) => v && setType(v)}
+            >
+              {Object.entries(TYPES).map(([k, v]) => (
+                <ToggleButton key={k} value={k} sx={{ py: 0.25 }}>
+                  {v}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              color="primary"
+              value={decision}
+              onChange={(_, v) => v && setDecision(v)}
+            >
+              {Object.entries(DECISIONS).map(([k, v]) => (
+                <ToggleButton key={k} value={k} sx={{ py: 0.25 }}>
+                  {v}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          </Stack>
+        }
+      >
+        <Box sx={{ height: "calc(100vh - 360px)", minHeight: 420 }}>
+          <DataGrid
+            rows={shown}
+            loading={loading}
+            density="compact"
+            disableRowSelectionOnClick
+            getRowHeight={() => "auto"}
+            columnHeaderHeight={40}
+            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+            pageSizeOptions={[25, 50, 100]}
+            sx={{
+              border: 0,
+              "& .MuiDataGrid-cell": { py: 0.75, alignItems: "flex-start" },
+            }}
+            columns={[
+              {
+                field: "at",
+                headerName: "When",
+                width: 150,
+                renderCell: (p) => (
+                  <Typography sx={small}>{dt(p.row.at)}</Typography>
+                ),
+              },
+              {
+                field: "type",
+                headerName: "Type",
+                width: 125,
+                renderCell: (p) => (
+                  <Chip size="small" variant="outlined" label={p.row.type} />
+                ),
+              },
+              {
+                field: "decision",
+                headerName: "Decision",
+                width: 165,
+                renderCell: (p) => (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color={decisionColor(p.row.decision)}
+                    label={p.row.decision}
+                  />
+                ),
+              },
+              {
+                field: "user",
+                headerName: "By",
+                width: 150,
+                renderCell: (p) => (
+                  <Typography
+                    sx={{
+                      ...small,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                    title={p.row.user}
+                  >
+                    {p.row.user}
+                  </Typography>
+                ),
+              },
+              {
+                field: "items",
+                headerName: "What was decided",
+                flex: 1,
+                minWidth: 300,
+                sortable: false,
+                valueGetter: (v) => (v || []).join(" | "),
+                renderCell: (p) => (
+                  <Box sx={{ width: "100%" }}>
+                    {p.row.items.length === 0 ? (
+                      <Typography sx={small} color="text.secondary">
+                        -
+                      </Typography>
+                    ) : (
+                      p.row.items.map((t, i) => (
+                        <Typography
+                          key={i}
+                          sx={{ ...small, whiteSpace: "normal" }}
+                        >
+                          {t}
+                        </Typography>
+                      ))
+                    )}
+                    {(p.row.po_links.length > 0 || p.row.source === "erp") && (
+                      <Box
+                        sx={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: 0.5,
+                          mt: 0.5,
+                        }}
+                      >
+                        {p.row.po_links.map((po) => (
+                          <Chip
+                            key={po.name}
+                            size="small"
+                            variant="outlined"
+                            color="primary"
+                            label={po.name}
+                            clickable={!!po.id}
+                            onClick={() =>
+                              po.id && navigate(`/purchase/order/${po.id}`)
+                            }
+                            sx={{ height: 20, fontSize: "0.75rem" }}
+                          />
+                        ))}
+                        {p.row.source === "erp" && (
+                          <Tooltip title="Recorded before snapshots existed - details taken from the ERP at the time of the decision">
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ ml: 0.5 }}
+                            >
+                              from ERP
+                            </Typography>
+                          </Tooltip>
+                        )}
+                      </Box>
+                    )}
+                  </Box>
+                ),
+              },
+              {
+                field: "amount",
+                headerName: "Amount",
+                width: 115,
+                type: "number",
+                renderCell: (p) => (
+                  <Typography sx={small}>
+                    {p.row.amount != null ? inr(p.row.amount) : "-"}
+                  </Typography>
+                ),
+              },
+              {
+                field: "comment",
+                headerName: "Comment",
+                width: 140,
+                renderCell: (p) => (
+                  <Typography sx={{ ...small, whiteSpace: "normal" }}>
+                    {p.row.comment || "-"}
+                  </Typography>
+                ),
+              },
+            ]}
+          />
+        </Box>
+      </SectionCard>
+    </Stack>
+  );
+}
+===== D:\VAAHINI\portal\frontend\src\pages\VendorPage.jsx
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  Alert,
+  Box,
+  Chip,
+  CircularProgress,
+  Stack,
+  Typography,
+} from "@mui/material";
+import DataGrid from '../components/AppGrid';
+import api, { errorText } from "../api";
+import PageHeader from "../components/PageHeader";
+import DetailActions from "../components/DetailActions";
+import { SectionCard, StatTile } from "../components/Section";
+import { d, dt, inr, inrShort, num } from "../utils/format";
+
+const grid = { "& .MuiDataGrid-row": { cursor: "pointer" } };
+
+export default function VendorPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const r = await api.get(`/vendors/${id}`);
+      setData(r.data);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [id]);
+  useEffect(() => {
+    setData(null);
+    load();
+  }, [load]);
+
+  const v = data?.vendor;
+  const s = data?.stats;
+  const onTimeTone =
+    s?.on_time_pct == null
+      ? undefined
+      : s.on_time_pct >= 90
+        ? "good"
+        : s.on_time_pct >= 70
+          ? "warn"
+          : "danger";
+  const issues = s ? s.short + s.excess + s.wrong + s.duplicate : 0;
+
+  return (
+    <Stack spacing={2}>
+      <PageHeader
+        title={v ? v.name : "Vendor"}
+        subtitle={
+          v
+            ? [
+                v.email,
+                v.phone,
+                [v.city, v.state].filter(Boolean).join(", "),
+                v.gstin && `GSTIN ${v.gstin}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : "Loading..."
+        }
+        onRefresh={load}
+        actions={<DetailActions backTo="/purchase?tab=vendors" />}
+      />
+      {error && <Alert severity="error">{error}</Alert>}
+      {!data && !error && (
+        <Box sx={{ display: "flex", justifyContent: "center", py: 8 }}>
+          <CircularProgress />
+        </Box>
+      )}
+
+      {data && (
+        <>
+          <Box
+            sx={{
+              display: "grid",
+              gap: 2,
+              gridTemplateColumns: {
+                xs: "repeat(2, 1fr)",
+                md: "repeat(4, 1fr)",
+              },
+            }}
+          >
+            <StatTile label="Total Spend" value={inrShort(s.spend)} />
+            <StatTile label="POs Confirmed" value={s.confirmed} />
+            <StatTile
+              label="Open Orders"
+              value={s.open_orders}
+              tone={s.open_orders ? "warn" : "good"}
+            />
+            <StatTile
+              label="On-time Delivery"
+              value={s.on_time_pct == null ? "-" : `${s.on_time_pct}%`}
+              tone={onTimeTone}
+            />
+            <StatTile
+              label="Late Right Now"
+              value={s.late_open}
+              tone={s.late_open ? "danger" : "good"}
+            />
+            <StatTile
+              label="Challan Issues"
+              value={issues}
+              tone={issues ? "warn" : "good"}
+            />
+            <StatTile label="Reminders Sent" value={s.reminders} />
+            <StatTile
+              label="Avg Days Late"
+              value={s.avg_late_days || 0}
+              tone={s.avg_late_days > 3 ? "danger" : undefined}
+            />
+          </Box>
+
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+            <Typography color="text.secondary" sx={{ mr: 1 }}>
+              Delivery quality:
+            </Typography>
+            <Chip
+              size="small"
+              color={s.short ? "warning" : "default"}
+              variant="outlined"
+              label={`Short ${s.short}`}
+            />
+            <Chip
+              size="small"
+              color={s.excess ? "warning" : "default"}
+              variant="outlined"
+              label={`Excess ${s.excess}`}
+            />
+            <Chip
+              size="small"
+              color={s.wrong ? "error" : "default"}
+              variant="outlined"
+              label={`Wrong product ${s.wrong}`}
+            />
+            <Chip
+              size="small"
+              color={s.duplicate ? "error" : "default"}
+              variant="outlined"
+              label={`Duplicate ${s.duplicate}`}
+            />
+            <Typography variant="body2" color="text.secondary">
+              · {s.on_time} of {s.deliveries_done} deliveries on time ·{" "}
+              {s.challans} challan(s) checked by AI
+            </Typography>
+          </Stack>
+
+          <SectionCard title="Prices vs Other Vendors">
+            <Box sx={{ height: Math.min(160 + data.prices.length * 44, 420) }}>
+              <DataGrid
+                rows={data.prices}
+                density="compact"
+                hideFooter
+                disableRowSelectionOnClick
+                columns={[
+                  {
+                    field: "product",
+                    headerName: "Product",
+                    flex: 1.5,
+                    minWidth: 220,
+                  },
+                  {
+                    field: "price",
+                    headerName: "Their Price",
+                    width: 120,
+                    renderCell: (p) => inr(p.row.price),
+                  },
+                  {
+                    field: "lead_days",
+                    headerName: "Lead (days)",
+                    width: 110,
+                    type: "number",
+                  },
+                  {
+                    field: "last_paid",
+                    headerName: "Last Paid",
+                    width: 150,
+                    renderCell: (p) =>
+                      p.row.last_paid != null
+                        ? `${inr(p.row.last_paid)} (${p.row.last_po})`
+                        : "-",
+                  },
+                  {
+                    field: "best_other",
+                    headerName: "Best Other Vendor",
+                    flex: 1,
+                    minWidth: 220,
+                    renderCell: (p) =>
+                      p.row.best_other != null
+                        ? `${inr(p.row.best_other)} · ${p.row.best_vendor}`
+                        : "Only supplier",
+                  },
+                  {
+                    field: "diff_pct",
+                    headerName: "Compared",
+                    width: 150,
+                    renderCell: (p) => {
+                      const x = p.row.diff_pct;
+                      if (x == null)
+                        return (
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            label="No comparison"
+                          />
+                        );
+                      if (x <= 0)
+                        return (
+                          <Chip
+                            size="small"
+                            color="success"
+                            label={x === 0 ? "Same as best" : "Cheapest"}
+                          />
+                        );
+                      return (
+                        <Chip
+                          size="small"
+                          color={x > 10 ? "error" : "warning"}
+                          label={`+${x}% vs best`}
+                        />
+                      );
+                    },
+                  },
+                ]}
+              />
+            </Box>
+          </SectionCard>
+
+          <Box
+            sx={{
+              display: "grid",
+              gap: 2,
+              gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
+            }}
+          >
+            <SectionCard title="Recent Orders">
+              <Box sx={{ height: 420 }}>
+                <DataGrid
+                  rows={data.orders}
+                  density="compact"
+                  disableRowSelectionOnClick
+                  sx={grid}
+                  onRowClick={(p) => navigate(`/purchase/order/${p.row.id}`)}
+                  columns={[
+                    { field: "name", headerName: "PO", width: 100 },
+                    { field: "state", headerName: "Status", width: 140 },
+                    {
+                      field: "date",
+                      headerName: "Date",
+                      width: 120,
+                      renderCell: (p) => d(p.row.date),
+                    },
+                    {
+                      field: "origin",
+                      headerName: "Source",
+                      flex: 1,
+                      minWidth: 120,
+                    },
+                    {
+                      field: "total",
+                      headerName: "Total",
+                      width: 130,
+                      renderCell: (p) => inr(p.row.total),
+                    },
+                  ]}
+                />
+              </Box>
+            </SectionCard>
+            <SectionCard title="Deliveries">
+              <Box sx={{ height: 420 }}>
+                <DataGrid
+                  rows={data.deliveries}
+                  density="compact"
+                  disableRowSelectionOnClick
+                  sx={grid}
+                  onRowClick={(p) => navigate(`/inventory/receipt/${p.row.id}`)}
+                  columns={[
+                    { field: "name", headerName: "Receipt", width: 150 },
+                    { field: "origin", headerName: "PO", width: 90 },
+                    {
+                      field: "scheduled",
+                      headerName: "Due",
+                      width: 110,
+                      renderCell: (p) => d(p.row.scheduled),
+                    },
+                    {
+                      field: "done",
+                      headerName: "Received",
+                      width: 160,
+                      renderCell: (p) => (p.row.done ? dt(p.row.done) : "-"),
+                    },
+                    {
+                      field: "late_days",
+                      headerName: "Timing",
+                      width: 130,
+                      renderCell: (p) => {
+                        const late = p.row.late_days;
+                        if (p.row.status === "Cancelled") return "-";
+                        if (!late)
+                          return (
+                            <Chip
+                              size="small"
+                              color="success"
+                              variant="outlined"
+                              label="On time"
+                            />
+                          );
+                        return (
+                          <Chip
+                            size="small"
+                            color={late >= 7 ? "error" : "warning"}
+                            label={`${num(late)} day(s) late${p.row.status === "Done" ? "" : " - open"}`}
+                          />
+                        );
+                      },
+                    },
+                  ]}
+                />
+              </Box>
+            </SectionCard>
+          </Box>
+        </>
+      )}
+    </Stack>
+  );
+}
+===== D:\VAAHINI\portal\frontend\src\pages\VendorRankingPage.jsx
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Alert,
+  Box,
+  Chip,
+  LinearProgress,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import DataGrid from '../components/AppGrid';
+import api, { errorText } from "../api";
+import PageHeader from "../components/PageHeader";
+import DetailActions from "../components/DetailActions";
+import { SectionCard, StatTile } from "../components/Section";
+import { inrShort, num } from "../utils/format";
+
+const BADGE = {
+  "Best overall": { icon: "🏆", color: "success" },
+  "Best price": { icon: "💰", color: "success" },
+  "Most reliable": { icon: "🚚", color: "success" },
+  "Needs attention": { icon: "⚠️", color: "error" },
+};
+const scoreColor = (s) =>
+  s == null ? "inherit" : s >= 80 ? "#5FD34A" : s >= 60 ? "#FFB300" : "#F44336";
+
+function Bar({ value }) {
+  if (value == null)
+    return (
+      <Typography variant="body2" color="text.secondary">
+        -
+      </Typography>
+    );
+  return (
+    <Box sx={{ width: "100%", display: "flex", alignItems: "center", gap: 1 }}>
+      <LinearProgress
+        variant="determinate"
+        value={value}
+        sx={{
+          flexGrow: 1,
+          height: 8,
+          borderRadius: 4,
+          "& .MuiLinearProgress-bar": { bgcolor: scoreColor(value) },
+        }}
+      />
+      <Typography variant="body2" sx={{ width: 28, textAlign: "right" }}>
+        {value}
+      </Typography>
+    </Box>
+  );
+}
+
+export default function VendorRankingPage() {
+  const navigate = useNavigate();
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setRows((await api.get("/vendors")).data);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const best = rows.find((r) => r.badges.includes("Best overall"));
+  const attention = rows.filter((r) =>
+    r.badges.includes("Needs attention"),
+  ).length;
+
+  return (
+    <Stack spacing={2}>
+      <PageHeader
+        title="Vendor Ranking"
+        subtitle="Who delivers on time, with the fewest problems, at the best price"
+        onRefresh={load}
+        actions={<DetailActions backTo="/purchase?tab=vendors" />}
+      />
+      {error && <Alert severity="error">{error}</Alert>}
+
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          gridTemplateColumns: { xs: "repeat(2, 1fr)", md: "repeat(4, 1fr)" },
+        }}
+      >
+        <StatTile label="Vendors" value={num(rows.length)} />
+        <StatTile
+          label="Best Overall"
+          value={best ? best.vendor : "-"}
+          tone="good"
+        />
+        <StatTile
+          label="Best Score"
+          value={best ? `${best.score} / 100` : "-"}
+          tone="good"
+        />
+        <StatTile
+          label="Needs Attention"
+          value={num(attention)}
+          tone={attention ? "danger" : undefined}
+        />
+      </Box>
+
+      <SectionCard title="Ranking">
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Score = Delivery 40% + Quality 30% + Price 30%. Parts with no data yet
+          are left out. Hover a score for the breakdown, click a row to open the
+          vendor.
+        </Typography>
+        <Box sx={{ height: Math.min(170 + rows.length * 52, 640) }}>
+          <DataGrid
+            rows={rows}
+            loading={loading}
+            density="compact"
+            hideFooter
+            disableRowSelectionOnClick
+            getRowHeight={() => "auto"}
+            sx={{
+              "& .MuiDataGrid-row": { cursor: "pointer" },
+              "& .MuiDataGrid-cell": {
+                py: 1,
+                display: "flex",
+                alignItems: "center",
+              },
+            }}
+            onRowClick={(p) => navigate(`/purchase/vendor/${p.row.id}`)}
+            columns={[
+              {
+                field: "rank",
+                headerName: "#",
+                width: 55,
+                type: "number",
+                renderCell: (p) => p.row.rank ?? "-",
+              },
+              {
+                field: "vendor",
+                headerName: "Vendor",
+                flex: 1,
+                minWidth: 220,
+                renderCell: (p) => (
+                  <Stack spacing={0.5}>
+                    <Typography sx={{ fontWeight: 700 }}>
+                      {p.row.vendor}
+                    </Typography>
+                    {p.row.badges.length > 0 && (
+                      <Stack
+                        direction="row"
+                        sx={{ flexWrap: "wrap", gap: 0.5 }}
+                      >
+                        {p.row.badges.map((b) => (
+                          <Chip
+                            key={b}
+                            size="small"
+                            variant="outlined"
+                            color={BADGE[b]?.color}
+                            label={`${BADGE[b]?.icon || ""} ${b}`}
+                          />
+                        ))}
+                      </Stack>
+                    )}
+                  </Stack>
+                ),
+              },
+              {
+                field: "score",
+                headerName: "Score",
+                width: 95,
+                type: "number",
+                renderCell: (p) =>
+                  p.row.score == null ? (
+                    <Typography variant="body2" color="text.secondary">
+                      Not enough data
+                    </Typography>
+                  ) : (
+                    <Tooltip
+                      title={`Delivery ${p.row.delivery ?? "-"} · Quality ${p.row.quality ?? "-"} · Price ${p.row.price ?? "-"}`}
+                    >
+                      <Typography
+                        variant="h6"
+                        sx={{ fontWeight: 800, color: scoreColor(p.row.score) }}
+                      >
+                        {p.row.score}
+                      </Typography>
+                    </Tooltip>
+                  ),
+              },
+              {
+                field: "delivery",
+                headerName: "Delivery",
+                width: 130,
+                renderCell: (p) => <Bar value={p.row.delivery} />,
+              },
+              {
+                field: "quality",
+                headerName: "Quality",
+                width: 130,
+                renderCell: (p) => <Bar value={p.row.quality} />,
+              },
+              {
+                field: "price",
+                headerName: "Price",
+                width: 130,
+                renderCell: (p) => <Bar value={p.row.price} />,
+              },
+              {
+                field: "on_time_pct",
+                headerName: "On Time",
+                width: 90,
+                type: "number",
+                renderCell: (p) =>
+                  p.row.on_time_pct == null ? "-" : `${p.row.on_time_pct}%`,
+              },
+              {
+                field: "issues",
+                headerName: "Issues",
+                width: 90,
+                type: "number",
+                renderCell: (p) => (
+                  <Tooltip
+                    title={`Short ${p.row.short} · Excess ${p.row.excess} · Wrong ${p.row.wrong} · Duplicate ${p.row.duplicate} · in ${p.row.receipts} receipt(s)`}
+                  >
+                    <span>{p.row.issues}</span>
+                  </Tooltip>
+                ),
+              },
+              {
+                field: "avg_price_diff_pct",
+                headerName: "Price vs Others",
+                width: 130,
+                type: "number",
+                renderCell: (p) =>
+                  p.row.avg_price_diff_pct == null ? (
+                    "-"
+                  ) : (
+                    <span
+                      style={{
+                        color:
+                          p.row.avg_price_diff_pct <= 0 ? "#5FD34A" : "#FFB300",
+                      }}
+                    >
+                      {p.row.avg_price_diff_pct > 0 ? "+" : ""}
+                      {p.row.avg_price_diff_pct}%
+                    </span>
+                  ),
+              },
+              {
+                field: "late_open",
+                headerName: "Late Now",
+                width: 90,
+                type: "number",
+              },
+              {
+                field: "spend",
+                headerName: "Spend",
+                width: 100,
+                type: "number",
+                renderCell: (p) => inrShort(p.row.spend),
+              },
+              { field: "pos", headerName: "POs", width: 70, type: "number" },
+            ]}
+          />
+        </Box>
+      </SectionCard>
+    </Stack>
+  );
+}
+===== D:\VAAHINI\portal\frontend\src\pages\TriggersPage.jsx
+import { useEffect, useRef, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Stack,
+  Typography,
+} from "@mui/material";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import PauseIcon from "@mui/icons-material/Pause";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import InfoIcon from "@mui/icons-material/Info";
+import ErrorIcon from "@mui/icons-material/Error";
+import DataGrid from '../components/AppGrid';
+import api, { errorText } from "../api";
+import { SANMAR } from "../theme";
+import { SectionCard } from "../components/Section";
+import PageHeader from "../components/PageHeader";
+
+const RESULT = {
+  ok: ["Done", "success"],
+  skipped: ["Nothing to do", "default"],
+  failed: ["Failed", "error"],
+  running: ["Running", "warning"],
+};
+const when = (s) =>
+  s
+    ? new Date(s).toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "-";
+
+const OUTCOME = {
+  ok: {
+    title: "Completed",
+    icon: <CheckCircleIcon sx={{ color: "#5FD34A", fontSize: 40 }} />,
+    color: "#5FD34A",
+  },
+  skipped: {
+    title: "Already done - nothing new to do",
+    icon: <InfoIcon sx={{ color: "#29B6F6", fontSize: 40 }} />,
+    color: "#29B6F6",
+  },
+  failed: {
+    title: "Failed",
+    icon: <ErrorIcon sx={{ color: "#F44336", fontSize: 40 }} />,
+    color: "#F44336",
+  },
+};
+
+function ResultChip({ result }) {
+  const [label, color] = RESULT[result] || [result || "Never run", "default"];
+  return (
+    <Chip
+      size="small"
+      label={label}
+      color={color}
+      variant={result === "skipped" ? "outlined" : "filled"}
+    />
+  );
+}
+
+function RunDialog({ run, onHide, onClose }) {
+  if (!run) return null;
+  const outcome = run.result ? OUTCOME[run.result] : null;
+  return (
+    <Dialog
+      open={run.visible}
+      onClose={outcome ? onClose : undefined}
+      fullWidth
+      maxWidth="sm"
+      PaperProps={{
+        sx: {
+          border: `1px solid ${outcome ? outcome.color : SANMAR.green}`,
+          bgcolor: "background.default",
+        },
+      }}
+    >
+      <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+        {outcome ? outcome.icon : <CircularProgress size={32} />}
+        <Box>
+          <Typography
+            variant="h6"
+            sx={{
+              color: outcome ? outcome.color : "primary.main",
+              lineHeight: 1.2,
+            }}
+          >
+            {outcome ? outcome.title : "Running..."}
+          </Typography>
+          <Typography color="text.secondary">{run.name}</Typography>
+        </Box>
+      </DialogTitle>
+      <DialogContent dividers>
+        {outcome ? (
+          <>
+            <Typography sx={{ fontSize: "1.1rem", fontWeight: 600 }}>
+              {run.message || "-"}
+            </Typography>
+            {run.result === "failed" && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                Details are in Recent Runs below and in the logs folder.
+              </Typography>
+            )}
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+              Took {run.seconds ?? 0} seconds
+            </Typography>
+          </>
+        ) : (
+          <>
+            <Typography sx={{ fontWeight: 600 }}>
+              What this bot does:
+            </Typography>
+            <Typography color="text.secondary" sx={{ mt: 0.5 }}>
+              {run.what}
+            </Typography>
+            <Alert severity="info" variant="outlined" sx={{ mt: 2 }}>
+              Steps with AI can take a few minutes. You can hide this window -
+              the result will pop up when the bot finishes.
+            </Alert>
+          </>
+        )}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, py: 2 }}>
+        {outcome ? (
+          <Button variant="contained" onClick={onClose} sx={{ minWidth: 100 }}>
+            OK
+          </Button>
+        ) : (
+          <Button variant="outlined" onClick={onHide}>
+            Hide
+          </Button>
+        )}
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function TriggerCard({ t, onRun, onToggle, busy }) {
+  return (
+    <Card sx={{ p: 2.5 }}>
+      <Box
+        sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+      >
+        <Chip
+          size="small"
+          label={t.use_case}
+          color="primary"
+          variant="outlined"
+        />
+        <Typography variant="h6" sx={{ flexGrow: 1 }}>
+          {t.name}
+        </Typography>
+        {t.running ? (
+          <Chip
+            size="small"
+            color="warning"
+            icon={<CircularProgress size={12} />}
+            label="Running now"
+          />
+        ) : t.paused ? (
+          <Chip size="small" label="Paused" />
+        ) : (
+          <Chip
+            size="small"
+            color="success"
+            variant="outlined"
+            label="Active"
+          />
+        )}
+      </Box>
+      <Typography color="text.secondary" sx={{ mt: 1 }}>
+        {t.what}
+      </Typography>
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          mt: 2,
+          gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" },
+        }}
+      >
+        <Box>
+          <Typography variant="body2" color="text.secondary">
+            Schedule
+          </Typography>
+          <Typography fontWeight={600}>{t.schedule}</Typography>
+        </Box>
+        <Box>
+          <Typography variant="body2" color="text.secondary">
+            Last run
+          </Typography>
+          <Typography fontWeight={600}>{when(t.last?.started)}</Typography>
+        </Box>
+        <Box>
+          <Typography variant="body2" color="text.secondary">
+            Result
+          </Typography>
+          <ResultChip result={t.last?.result} />
+        </Box>
+        <Box>
+          <Typography variant="body2" color="text.secondary">
+            Next run
+          </Typography>
+          <Typography fontWeight={600}>
+            {t.paused ? "Paused" : when(t.next_run)}
+          </Typography>
+        </Box>
+      </Box>
+      {t.last?.message && (
+        <Typography
+          variant="body2"
+          sx={{
+            mt: 1.5,
+            color: t.last.result === "failed" ? "error.main" : SANMAR.light,
+          }}
+        >
+          {t.last.message}
+        </Typography>
+      )}
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{ mt: 2, justifyContent: "flex-end" }}
+      >
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={busy}
+          startIcon={t.paused ? <PlayArrowIcon /> : <PauseIcon />}
+          onClick={() => onToggle(t)}
+        >
+          {t.paused ? "Resume" : "Pause"}
+        </Button>
+        <Button
+          size="small"
+          variant="contained"
+          disabled={busy || t.running}
+          startIcon={<PlayArrowIcon />}
+          onClick={() => onRun(t)}
+        >
+          Run now
+        </Button>
+      </Stack>
+    </Card>
+  );
+}
+
+export default function TriggersPage() {
+  const [triggers, setTriggers] = useState([]);
+  const [runs, setRuns] = useState([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [run, setRun] = useState(null); // the Run now pop-up
+  const runRef = useRef(null);
+  runRef.current = run;
+
+  const load = async () => {
+    try {
+      const [t, h] = await Promise.all([
+        api.get("/triggers"),
+        api.get("/triggers/history"),
+      ]);
+      setTriggers(t.data);
+      setRuns(
+        h.data.map((r, i) => ({
+          id: i,
+          ...r,
+          name: t.data.find((x) => x.id === r.trigger)?.name || r.trigger,
+        })),
+      );
+      return t.data;
+    } catch (e) {
+      setError(errorText(e));
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, []);
+
+  // while a Run now is in progress, check every 3 seconds until the bot has finished
+  useEffect(() => {
+    if (!run || run.result) return;
+    const timer = setInterval(async () => {
+      const list = await load();
+      const cur = runRef.current;
+      const t = list?.find((x) => x.id === cur?.id);
+      if (!t || t.running || !t.last?.started) return;
+      if (new Date(t.last.started).getTime() < cur.clickedAt - 5000) return;
+      if (!["ok", "skipped", "failed"].includes(t.last.result)) return;
+      setRun({
+        ...cur,
+        result: t.last.result,
+        message: t.last.message,
+        seconds: t.last.seconds,
+        visible: true,
+      });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [run?.id, run?.result]);
+
+  const onRun = async (t) => {
+    setBusy(true);
+    try {
+      await api.post(`/triggers/${t.id}/run`);
+      setRun({
+        id: t.id,
+        name: t.name,
+        what: t.what,
+        clickedAt: Date.now(),
+        visible: true,
+      });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onToggle = async (t) => {
+    setBusy(true);
+    try {
+      await api.post(`/triggers/${t.id}/${t.paused ? "resume" : "pause"}`);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Stack spacing={2}>
+      <PageHeader
+        title="Triggers"
+        subtitle="When each bot runs by itself - and what it did last time"
+        onRefresh={load}
+      />
+      {error && (
+        <Alert severity="error" onClose={() => setError("")}>
+          {error}
+        </Alert>
+      )}
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
+        }}
+      >
+        {triggers.map((t) => (
+          <TriggerCard
+            key={t.id}
+            t={t}
+            onRun={onRun}
+            onToggle={onToggle}
+            busy={busy}
+          />
+        ))}
+      </Box>
+      <SectionCard title="Recent Runs">
+        <Box sx={{ height: 420 }}>
+          <DataGrid
+            rows={runs}
+            density="compact"
+            disableRowSelectionOnClick
+            columns={[
+              {
+                field: "started",
+                headerName: "Started",
+                width: 150,
+                renderCell: (p) => when(p.row.started),
+              },
+              { field: "name", headerName: "Trigger", width: 260 },
+              {
+                field: "result",
+                headerName: "Result",
+                width: 140,
+                renderCell: (p) => <ResultChip result={p.row.result} />,
+              },
+              {
+                field: "seconds",
+                headerName: "Time (s)",
+                width: 90,
+                type: "number",
+              },
+              {
+                field: "message",
+                headerName: "Message",
+                flex: 1,
+                minWidth: 300,
+              },
+            ]}
+          />
+        </Box>
+      </SectionCard>
+
+      <RunDialog
+        run={run}
+        onHide={() => setRun({ ...run, visible: false })}
+        onClose={() => setRun(null)}
+      />
+    </Stack>
+  );
+}
+===== requester mentions
+D:\VAAHINI\portal\backend\models.py:10: ROLES = ("super_admin", "procurement_manager", "purchase_executive", "warehouse_supervisor", "requester", "management")   # later: procurement_manager, warehouse_supervisor, viewer
+D:\VAAHINI\portal\backend\permissions.py:7: PM, PE, WH, RQ, MG = "procurement_manager", "purchase_executive", "warehouse_supervisor", "requester", "management"
+D:\VAAHINI\portal\backend\routers\requests.py:226: # A Requester only ever sees their own requests; others can choose "Mine only"
+D:\VAAHINI\portal\backend\routers\users.py:21: "requester": "Requester",
+D:\VAAHINI\portal\backend\services\role_filter.py:24: "requester": set(),
+D:\VAAHINI\portal\backend\services\role_filter.py:55: "requester": set(),
+D:\VAAHINI\portal\frontend\src\components\Layout.jsx:137: requester: "Requester",
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:201: const isRequester = !can(user, "purchase.view"); // requester: only own requests, no purchase pages
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:314: if (!isRequester) navigate(`/purchase/order/${id}`);
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:320: title={isRequester ? "My Requests" : "New Purchase Request"}
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:322: isRequester
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:327: actions={isRequester ? null : <DetailActions backTo="/purchase" />}
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:608: title={isRequester ? "My Requests" : "Request History"}
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:610: !isRequester && (
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:642: ...(isRequester
+D:\VAAHINI\portal\frontend\src\pages\NewRequestPage.jsx:692: clickable={!isRequester}

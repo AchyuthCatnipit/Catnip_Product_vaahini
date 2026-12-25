@@ -4,12 +4,12 @@ from fastapi import Depends, HTTPException, status
 from .models import User
 from .security import get_current_user
 
-PM, PE, WH, RQ, MG = "procurement_manager", "purchase_executive", "warehouse_supervisor", "requester", "management"
+PM, PE, WH, MG = "procurement_manager", "purchase_executive", "warehouse_supervisor", "management"
 
 PERMS = {
     "dashboard.view": {PM, PE, WH, MG},
     "purchase.view": {PM, PE, WH, MG},
-    "requests.create": {PM, PE, RQ},
+    "requests.create": {PM, PE},
     "inventory.view": {PM, PE, WH, MG},
     "challan.upload": {PM, WH},
     "approve.uc1": {PM, MG},

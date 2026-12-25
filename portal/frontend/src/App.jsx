@@ -30,6 +30,7 @@ import NewRequestPage from "./pages/NewRequestPage";
 import ReportsPage from "./pages/ReportsPage";
 import ApprovalsHistoryPage from "./pages/ApprovalsHistoryPage";
 import VendorRankingPage from "./pages/VendorRankingPage";
+import PoMatchPage from "./pages/PoMatchPage";
 
 function Protected({ children }) {
   const { user, ready } = useAuth();
@@ -190,6 +191,14 @@ export default function App() {
           element={
             <Need perm="approvals.history">
               <ApprovalsHistoryPage />
+            </Need>
+          }
+        />
+        <Route
+          path="purchase/match"
+          element={
+            <Need perm="purchase.view">
+              <PoMatchPage />
             </Need>
           }
         />

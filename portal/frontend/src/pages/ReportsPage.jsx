@@ -152,7 +152,7 @@ export default function ReportsPage() {
   const a = data?.automation;
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={1.5}>
       <PageHeader
         title="Reports"
         subtitle="AI savings, spend and supplier performance - download for your manager"
@@ -255,7 +255,11 @@ export default function ReportsPage() {
             sx={{
               display: "grid",
               gap: 1.5,
-              gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
+              gridTemplateColumns: {
+                xs: "repeat(2, 1fr)",
+                md: "repeat(3, 1fr)",
+                lg: "repeat(6, 1fr)",
+              },
             }}
           >
             <StatTile

@@ -37,7 +37,6 @@ ROLES = [
     "procurement_manager",
     "purchase_executive",
     "warehouse_supervisor",
-    "requester",
     "management",
 ]
 

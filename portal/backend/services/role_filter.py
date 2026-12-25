@@ -21,7 +21,6 @@ TASKS_FOR = {
     "purchase_executive": {"escalation", "purchase"},
     "warehouse_supervisor": {"receipt", "low_stock"},
     "management": {"escalation", "po_approval"},
-    "requester": set(),
 }
 
 
@@ -52,7 +51,6 @@ FEED_FOR = {
     "purchase_executive": {"purchase", "approval", "po_confirmed", "escalation"},
     "warehouse_supervisor": {"receipt", "stock", "po_confirmed"},
     "management": {"approval", "po_confirmed", "escalation"},
-    "requester": set(),
 }
 
 

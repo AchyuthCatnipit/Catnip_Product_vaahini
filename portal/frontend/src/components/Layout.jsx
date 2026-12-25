@@ -38,6 +38,7 @@ import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import AssessmentIcon from "@mui/icons-material/Assessment";
 import TaskAltIcon from "@mui/icons-material/TaskAlt";
 import AddShoppingCartIcon from "@mui/icons-material/AddShoppingCart";
+import FactCheckIcon from "@mui/icons-material/FactCheck";
 import { useAuth } from "../auth/AuthContext";
 import { can } from "../auth/permissions";
 import { SANMAR } from "../theme";
@@ -76,6 +77,12 @@ const SECTIONS = [
         to: "/purchase",
         label: "Purchase",
         icon: <ShoppingCartIcon />,
+        perm: "purchase.view",
+      },
+      {
+        to: "/purchase/match",
+        label: "PO Match",
+        icon: <FactCheckIcon />,
         perm: "purchase.view",
       },
       {
@@ -134,7 +141,6 @@ const ROLE_LABELS = {
   procurement_manager: "Procurement Manager",
   purchase_executive: "Purchase Executive",
   warehouse_supervisor: "Warehouse Supervisor",
-  requester: "Requester",
   management: "Management / Finance",
 };
 
@@ -483,15 +489,16 @@ export default function Layout() {
               sx={{
                 letterSpacing: 1,
                 lineHeight: 1.1,
+                fontWeight: 800,
+                color: SANMAR.lime,
                 fontSize: { xs: "1.25rem", sm: "1.5rem" },
               }}
             >
               VAAHINI
             </Typography>
             <Typography
-              color="text.secondary"
               noWrap
-              sx={{ display: { xs: "none", md: "block" } }}
+              sx={{ display: { xs: "none", md: "block" }, color: SANMAR.green }}
             >
               Procurement &amp; Inventory Automation
             </Typography>

@@ -7,7 +7,7 @@ from sqlalchemy import Column, DateTime, Integer, String
 
 from .db import Base
 
-ROLES = ("super_admin", "procurement_manager", "purchase_executive", "warehouse_supervisor", "requester", "management")   # later: procurement_manager, warehouse_supervisor, viewer
+ROLES = ("super_admin", "procurement_manager", "purchase_executive", "warehouse_supervisor", "management")   # later: procurement_manager, warehouse_supervisor, viewer
 
 
 class User(Base):

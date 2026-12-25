@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from ..config import ROOT
 from .odoo_data import odoo
+import re
 
 ACTIONS = ROOT / "logs" / "portal_actions.jsonl"
 DETAILS = ROOT / "logs" / "approval_details.jsonl"
@@ -93,6 +94,62 @@ def _from_odoo(flow, at):
         return {}
 
 
+WHO = {"procurement_manager": "Procurement Manager", "management": "Management",
+       "warehouse_supervisor": "Warehouse Supervisor", "purchase_executive": "Purchase Executive"}
+
+
+def _since(workflow):
+    m = re.search(r"(\d{8}-\d{6})", workflow or "")
+    try:
+        return datetime.strptime(m.group(1), "%Y%m%d-%H%M%S") if m else None
+    except ValueError:
+        return None
+
+
+def _waiting(since):
+    if not since:
+        return ""
+    mins = int((datetime.now() - since).total_seconds() // 60)
+    if mins < 60:
+        return f"waiting {max(mins, 0)} min"
+    if mins < 1440:
+        return f"waiting {mins // 60} h {mins % 60} min"
+    return f"waiting {mins // 1440} day(s)"
+
+
+def pending_rows():
+    """Approvals still waiting for someone - shown at the top of the history with the stage."""
+    from . import approvals
+    try:
+        items = approvals.pending_list(force=False)
+    except Exception:
+        return []
+    rows = []
+    for x in items:
+        if not x.get("pending"):
+            continue
+        flow = x.get("key", "")
+        deciders = x.get("deciders") or []
+        who = " or ".join(WHO.get(d, d) for d in deciders) or "-"
+        if flow == "uc1" and deciders == ["management"]:
+            stage = "Management - step 2 of 2 (PM already approved)"
+        elif flow == "uc1":
+            stage = f"{who} - step 1"
+        else:
+            stage = who
+        details = x.get("details") or ""
+        total = re.search(r"Grand total incl\. GST: Rs ([\d,\.]+)", details)
+        lines = [l.strip() for l in details.splitlines() if "->" in l or " | " in l]
+        since = _since(x.get("workflow"))
+        rows.append({"id": f"p-{x.get('workflow') or flow}", "at": since.isoformat(timespec="seconds") if since else None,
+                     "user": "", "flow": flow, "type": TYPE.get(flow, flow), "workflow": x.get("workflow") or "",
+                     "decision": "Pending", "pending_with": stage, "waiting": _waiting(since),
+                     "comment": "", "items": lines[:8] or [x.get("title", "")],
+                     "pos": sorted(set(re.findall(r"\bP\d{5}\b", details))), "vendors": [],
+                     "amount": float(total.group(1).replace(",", "")) if total else None, "source": "pending"})
+    return rows
+
+
 def history(limit=300):
     actions = _jsonl(ACTIONS)[-limit:]
     details = _jsonl(DETAILS)
@@ -123,11 +180,13 @@ def history(limit=300):
                 row["items"].append("Rejected challans: " + ", ".join(map(str, a["rejects"])))
             if a.get("adjustments"):
                 row["items"].append("Quantity changes: " + ", ".join(map(str, a["adjustments"])))
+        row["pending_with"], row["waiting"] = "", ""
         rows.append(row)
 
+    rows.reverse()
+    rows = pending_rows() + rows   # waiting items first, then newest decisions
     names = sorted({n for r in rows for n in r["pos"]})
     ids = {p["name"]: p["id"] for p in odoo().search_read("purchase.order", [["name", "in", names]], ["name"])} if names else {}
     for r in rows:
         r["po_links"] = [{"name": n, "id": ids.get(n)} for n in r["pos"]]
-    rows.reverse()
     return rows

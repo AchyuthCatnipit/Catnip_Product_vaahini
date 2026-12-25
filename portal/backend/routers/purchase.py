@@ -4,6 +4,7 @@ from portal.backend.permissions import allow
 
 from ..security import require_role
 from ..services import odoo_data
+from ..services import match as po_match
 from fastapi import Depends
 from ..permissions import allow
 
@@ -28,3 +29,9 @@ def order(po_id: int):
 @router.get("/vendors")
 def vendors():
     return odoo_data.vendors()
+
+
+
+@router.get("/match")
+def match():
+    return po_match.match()
